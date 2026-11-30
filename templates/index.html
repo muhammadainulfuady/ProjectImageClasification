@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Klasifikasi Kerapian Sandal — Sistem Deteksi Citra Realtime</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <!-- HEADER -->
+        <header class="header">
+            <div class="logo-badge">Computer Vision & Pengolahan Citra Digital</div>
+            <h1>Klasifikasi Kerapian Sandal</h1>
+            <p class="subtitle">Deteksi otomatis kondisi sandal <strong>Rapi</strong> atau <strong>Berantakan</strong> secara <strong>Realtime Kontinu</strong> langsung melalui webcam atau kamera HP.</p>
+        </header>
+
+        <!-- MODE TABS -->
+        <div class="tabs-container">
+            <button class="tab-btn active" id="tabStream">Live Streaming Kamera</button>
+            <button class="tab-btn" id="tabUpload">Unggah Foto / Galeri</button>
+        </div>
+
+        <!-- MAIN GRID LAYOUT -->
+        <div class="grid-layout">
+            <!-- LEFT PANEL: CAMERA STREAM / UPLOAD -->
+            <div class="card left-card">
+                <!-- SECTION 1: LIVE STREAM CAMERA (HP / LAPTOP) -->
+                <div id="sectionStream" class="view-section">
+                    <div class="section-header">
+                        <h2>Streaming Kamera Live</h2>
+                        <span id="liveIndicator" class="live-pill" style="display: none;">LIVE KONTINU</span>
+                    </div>
+                    <p class="card-desc">Tampilkan siaran langsung kamera secara realtime di layar laptop dengan kotak fokus dan prediksi otomatis.</p>
+
+                    <!-- LIVE STREAM VIEWFINDER -->
+                    <div class="video-container" id="videoWrapper">
+                        <img id="liveStreamImg" class="stream-img" src="" alt="Stream Kamera" style="display: none; width: 100%; height: 100%; object-fit: cover;">
+                        
+                        <div id="cameraPlaceholder" class="camera-placeholder">
+                            <svg class="placeholder-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                                <circle cx="12" cy="13" r="4"/>
+                            </svg>
+                            <p class="placeholder-text">Kamera Belum Aktif</p>
+                            <span class="placeholder-hint">Pilih sumber kamera di bawah dan klik "Mulai Streaming"</span>
+                        </div>
+                    </div>
+
+                    <!-- PILIHAN SUMBER KAMERA -->
+                    <div class="camera-select-wrapper" style="margin-top: 14px;">
+                        <label for="cameraSourceSelect" class="select-label">Pilih Sumber Kamera:</label>
+                        <select id="cameraSourceSelect" class="camera-dropdown">
+                            <option value="hp" selected>Kamera HP (Aplikasi IP Webcam di HP — Rekomendasi)</option>
+                            <option value="laptop">Webcam Bawaan Laptop</option>
+                        </select>
+                    </div>
+
+                    <!-- INPUT URL KHUSUS KAMERA HP -->
+                    <div id="ipCamInputWrapper" style="margin-top: 10px;">
+                        <label for="ipCamUrl" class="select-label">Alamat IP Kamera HP:</label>
+                        <input type="text" id="ipCamUrl" class="camera-dropdown" value="http://192.168.18.37:8080" placeholder="Contoh: http://192.168.18.37:8080" style="margin-top: 4px; font-weight: bold; color: #1e40af;">
+                        <div class="tip-box" style="margin-top: 8px;">
+                            <div class="tip-title">IP Kamera HP Terdeteksi:</div>
+                            <p class="tip-desc">
+                                Alamat <strong>http://192.168.18.37:8080</strong> sudah otomatis terisi. Pastikan IP Webcam di HP tetap menyala, lalu klik tombol <strong>"Mulai Streaming Kamera"</strong> di bawah.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="camera-controls" style="margin-top: 14px;">
+                        <button id="btnToggleStream" type="button" class="btn btn-primary" onclick="handleStreamClick()" style="width: 100%; cursor: pointer;">
+                            <span id="btnStreamText">Mulai Streaming Kamera</span>
+                            <div id="btnStreamSpinner" class="spinner" style="display: none;"></div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- SECTION 2: MANUAL PHOTO UPLOAD -->
+                <div id="sectionUpload" class="view-section" style="display: none;">
+                    <h2>Unggah Citra Sandal</h2>
+                    <p class="card-desc">Pilih foto dari penyimpanan atau galeri untuk dianalisis oleh model.</p>
+
+                    <div class="input-actions" style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <!-- Tombol Pilih File -->
+                        <button type="button" class="action-btn" id="btnBrowseFile">
+                            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                <polyline points="17 8 12 3 7 8"/>
+                                <line x1="12" y1="3" x2="12" y2="15"/>
+                            </svg>
+                            <span>Pilih dari Galeri</span>
+                        </button>
+                        <input type="file" id="fileInput" accept="image/*" hidden>
+                    </div>
+
+                    <div class="drop-zone" id="dropZone">
+                        <div class="drop-content" id="dropContent">
+                            <svg class="upload-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+                                <circle cx="9" cy="9" r="2"/>
+                                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+                            </svg>
+                            <p class="drop-text">Klik tombol di atas atau seret foto ke sini</p>
+                            <span class="file-hint">Maksimal 16MB (JPG, PNG, WEBP)</span>
+                        </div>
+                        <img id="imagePreview" class="image-preview" alt="Preview Gambar" style="display: none;">
+                    </div>
+
+                    <div class="button-group">
+                        <button id="btnPredictManual" class="btn btn-primary" disabled>
+                            <span id="btnManualText">Deteksi Kerapian</span>
+                            <div id="btnManualSpinner" class="spinner" style="display: none;"></div>
+                        </button>
+                        <button id="btnResetManual" class="btn btn-secondary" style="display: none;">Ganti Foto</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT PANEL: LIVE PREDICTION RESULTS -->
+            <div class="card result-card">
+                <h2>Hasil Analisis Model</h2>
+                <div id="emptyResult" class="empty-state">
+                    <svg class="empty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"/>
+                        <polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                    <p>Mulai streaming kamera realtime atau unggah foto untuk melihat klasifikasi kerapian.</p>
+                </div>
+
+                <div id="resultContent" style="display: none;">
+                    <!-- STATUS BADGE -->
+                    <div class="badge-container">
+                        <span id="statusBadge" class="status-badge">MEMPROSES...</span>
+                        <span id="confidenceText" class="confidence-pill">0% Keyakinan</span>
+                    </div>
+                    <p id="deskripsiHasil" class="deskripsi-text"></p>
+
+                    <!-- PROBABILITY METERS -->
+                    <div class="meters-section">
+                        <h3>Probabilitas Prediksi (Ambang Batas: <span id="threshText">60%</span>)</h3>
+                        
+                        <div class="meter-item">
+                            <div class="meter-header">
+                                <span class="label">Probabilitas Rapi</span>
+                                <span class="val" id="valRapi">0%</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="barRapi" class="progress-bar bar-green" style="width: 0%;"></div>
+                            </div>
+                        </div>
+
+                        <div class="meter-item">
+                            <div class="meter-header">
+                                <span class="label">Probabilitas Berantakan</span>
+                                <span class="val" id="valBerantakan">0%</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="barBerantakan" class="progress-bar bar-red" style="width: 0%;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- REALTIME FPS / SPEED BADGE -->
+                    <div class="info-pill-row">
+                        <span class="info-tag">Model: XGBoost Classifier</span>
+                        <span class="info-tag" id="inferSpeedTag">Mode: Streaming Realtime</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- FOOTER -->
+        <footer class="footer">
+            <p>Proyek Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026</p>
+        </footer>
+    </div>
+
+    <script>
+        // 1. Inisialisasi Elemen HTML
+        const tabStream = document.getElementById('tabStream');
+        const tabUpload = document.getElementById('tabUpload');
+        const sectionStream = document.getElementById('sectionStream');
+        const sectionUpload = document.getElementById('sectionUpload');
+
+        const liveStreamImg = document.getElementById('liveStreamImg');
+        const cameraPlaceholder = document.getElementById('cameraPlaceholder');
+        const cameraSourceSelect = document.getElementById('cameraSourceSelect');
+        const ipCamInputWrapper = document.getElementById('ipCamInputWrapper');
+        const ipCamUrl = document.getElementById('ipCamUrl');
+        const btnToggleStream = document.getElementById('btnToggleStream');
+        const btnStreamText = document.getElementById('btnStreamText');
+        const btnStreamSpinner = document.getElementById('btnStreamSpinner');
+        const liveIndicator = document.getElementById('liveIndicator');
+
+        const emptyResult = document.getElementById('emptyResult');
+        const resultContent = document.getElementById('resultContent');
+        const statusBadge = document.getElementById('statusBadge');
+        const confidenceText = document.getElementById('confidenceText');
+        const deskripsiHasil = document.getElementById('deskripsiHasil');
+        const threshText = document.getElementById('threshText');
+        const valRapi = document.getElementById('valRapi');
+        const valBerantakan = document.getElementById('valBerantakan');
+        const barRapi = document.getElementById('barRapi');
+        const barBerantakan = document.getElementById('barBerantakan');
+        const inferSpeedTag = document.getElementById('inferSpeedTag');
+
+        let isStreaming = false;
+        let statusPollTimer = null;
+
+        // 2. Tab switching
+        tabStream.addEventListener('click', () => {
+            tabStream.classList.add('active');
+            tabUpload.classList.remove('active');
+            sectionStream.style.display = 'block';
+            sectionUpload.style.display = 'none';
+        });
+
+        tabUpload.addEventListener('click', () => {
+            tabUpload.classList.add('active');
+            tabStream.classList.remove('active');
+            sectionUpload.style.display = 'block';
+            sectionStream.style.display = 'none';
+            stopStream();
+        });
+
+        // 3. Dropdown sumber kamera
+        cameraSourceSelect.addEventListener('change', () => {
+            if (cameraSourceSelect.value === 'hp') {
+                ipCamInputWrapper.style.display = 'block';
+            } else {
+                ipCamInputWrapper.style.display = 'none';
+            }
+        });
+
+        // 4. Fungsi klik tombol streaming
+        async function handleStreamClick() {
+            if (isStreaming) {
+                await stopStream();
+            } else {
+                await startStream();
+            }
+        }
+
+        async function startStream() {
+            btnToggleStream.disabled = true;
+            btnStreamText.innerText = 'Menghubungkan ke Kamera...';
+            btnStreamSpinner.style.display = 'inline-block';
+
+            try {
+                let cameraSource = '0';
+                if (cameraSourceSelect.value === 'hp') {
+                    cameraSource = ipCamUrl.value.trim();
+                    if (!cameraSource) {
+                        alert('Silakan masukkan alamat IP kamera HP (contoh: http://192.168.18.37:8080)');
+                        return;
+                    }
+                }
+
+                console.log('Menghubungi server dengan source:', cameraSource);
+                const res = await fetch('/start_camera', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ source: cameraSource })
+                });
+                const data = await res.json();
+
+                if (!data.success) {
+                    alert('Gagal menghubungkan kamera:\n' + data.error);
+                    return;
+                }
+
+                // Tampilkan video stream realtime dari kamera
+                liveStreamImg.src = '/video_feed?' + new Date().getTime();
+                liveStreamImg.style.display = 'block';
+                cameraPlaceholder.style.display = 'none';
+
+                isStreaming = true;
+                btnStreamText.innerText = 'Hentikan Streaming';
+                btnToggleStream.className = 'btn btn-danger';
+                liveIndicator.style.display = 'inline-block';
+
+                emptyResult.style.display = 'none';
+                resultContent.style.display = 'block';
+                inferSpeedTag.innerText = cameraSourceSelect.value === 'hp' ? 'Streaming Kamera HP (Realtime 30 FPS)' : 'Webcam Laptop (Realtime 30 FPS)';
+
+                // Mulai polling status prediksi
+                statusPollTimer = setInterval(pollStreamStatus, 200);
+
+            } catch (err) {
+                alert('Terjadi kesalahan koneksi: ' + err.message);
+            } finally {
+                btnToggleStream.disabled = false;
+                btnStreamSpinner.style.display = 'none';
+            }
+        }
+
+        async function stopStream() {
+            if (statusPollTimer) {
+                clearInterval(statusPollTimer);
+                statusPollTimer = null;
+            }
+
+            liveStreamImg.src = '';
+            liveStreamImg.style.display = 'none';
+            cameraPlaceholder.style.display = 'flex';
+
+            isStreaming = false;
+            btnStreamText.innerText = 'Mulai Streaming Kamera';
+            btnToggleStream.className = 'btn btn-primary';
+            liveIndicator.style.display = 'none';
+
+            try {
+                await fetch('/stop_camera', { method: 'POST' });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function pollStreamStatus() {
+            if (!isStreaming) return;
+            try {
+                const response = await fetch('/status');
+                const res = await response.json();
+                updateUIResults(res);
+            } catch (e) {
+                console.error('Status poll error:', e);
+            }
+        }
+
+        function updateUIResults(res) {
+            statusBadge.innerText = res.prediksi;
+            statusBadge.className = 'status-badge ' + (res.color === 'success' ? 'badge-green' : res.color === 'danger' ? 'badge-red' : '');
+            confidenceText.innerText = res.confidence + '% Keyakinan';
+            deskripsiHasil.innerText = res.deskripsi;
+            threshText.innerText = res.threshold_used + '%';
+
+            valRapi.innerText = res.prob_rapi + '%';
+            valBerantakan.innerText = res.prob_berantakan + '%';
+            barRapi.style.width = res.prob_rapi + '%';
+            barBerantakan.style.width = res.prob_berantakan + '%';
+        }
+
+        // --- MANUAL UPLOAD LOGIC ---
+        const btnBrowseFile = document.getElementById('btnBrowseFile');
+        const fileInput = document.getElementById('fileInput');
+        const dropZone = document.getElementById('dropZone');
+        const dropContent = document.getElementById('dropContent');
+        const imagePreview = document.getElementById('imagePreview');
+        const btnPredictManual = document.getElementById('btnPredictManual');
+        const btnResetManual = document.getElementById('btnResetManual');
+        const btnManualText = document.getElementById('btnManualText');
+        const btnManualSpinner = document.getElementById('btnManualSpinner');
+
+        let manualFile = null;
+
+        btnBrowseFile.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('click', () => { if (!manualFile) fileInput.click(); });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) handleManualFile(e.target.files[0]);
+        });
+
+        function handleManualFile(file) {
+            if (!file.type.startsWith('image/')) {
+                alert('Silakan pilih file gambar yang valid!');
+                return;
+            }
+            manualFile = file;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                imagePreview.src = e.target.result;
+                imagePreview.style.display = 'block';
+                dropContent.style.display = 'none';
+                btnPredictManual.disabled = false;
+                btnResetManual.style.display = 'inline-block';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        btnResetManual.addEventListener('click', (e) => {
+            e.stopPropagation();
+            manualFile = null;
+            fileInput.value = '';
+            imagePreview.src = '';
+            imagePreview.style.display = 'none';
+            dropContent.style.display = 'block';
+            btnPredictManual.disabled = true;
+            btnResetManual.style.display = 'none';
+            emptyResult.style.display = 'block';
+            resultContent.style.display = 'none';
+        });
+
+        btnPredictManual.addEventListener('click', async () => {
+            if (!manualFile) return;
+
+            btnPredictManual.disabled = true;
+            btnManualText.innerText = 'Menganalisis...';
+            btnManualSpinner.style.display = 'inline-block';
+
+            const formData = new FormData();
+            formData.append('image', manualFile);
+
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    body: formData
+                });
+                const res = await response.json();
+
+                if (!res.success) {
+                    alert('Gagal: ' + res.error);
+                    return;
+                }
+
+                emptyResult.style.display = 'none';
+                resultContent.style.display = 'block';
+                inferSpeedTag.innerText = 'Hasil: Prediksi Citra';
+                updateUIResults(res);
+
+            } catch (err) {
+                alert('Terjadi kesalahan: ' + err.message);
+            } finally {
+                btnPredictManual.disabled = false;
+                btnManualText.innerText = 'Deteksi Kerapian';
+                btnManualSpinner.style.display = 'none';
+            }
+        });
+    </script>
+</body>
+</html>
