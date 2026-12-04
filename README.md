@@ -1,55 +1,64 @@
-# 👡 Klasifikasi Kerapian Sandal (Rapi vs Berantakan) — Ekstraksi Fitur Klasik Ringkas
+# Klasifikasi Kerapian Sandal (Rapi vs Berantakan) — CRISP-DM & Ensemble Learning
 
-Proyek ini mendokumentasikan dataset dan proses **ekstraksi 34 fitur klasik terbaik (*Handcrafted Features*)** pada **6 kategori fitur citra** untuk membedakan sandal dalam kondisi **Rapi** dan **Berantakan**.
+Proyek **Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026** untuk mendeteksi kerapian sandal (**Rapi** vs **Berantakan**) secara otomatis menggunakan ekstraksi **12 fitur citra klasik** dan metode **Ensemble Learning (`Soft Voting: XGBoost + Random Forest + Extra Trees`)**.
+
+## Anggota Kelompok
+
+| No | Nama Lengkap | NIM |
+| :-: | :--- | :---: |
+| 1 | **Muhammad Ainul Fuady** | `240411100009` |
+| 2 | **Irwan Dwi Mukhlisin** | `240411100010` |
+| 3 | **A. Fikri Mutawakkil** | `240411100105` |
 
 ---
 
-## 📂 Struktur Direktori Dataset & File
+## Struktur Direktori Proyek
 
 ```text
-uas/ProjectImageClasification/
-├── Data/
-│   ├── Berantakan/                  # Citra sandal berantakan
-│   └── Rapi/                        # Citra sandal rapi
+image-detection/
+├── data/
+│   ├── berantakan/                  # 104 citra sandal berantakan
+│   └── rapi/                        # 105 citra sandal rapi
 ├── code/
-│   ├── ekstraksi_fitur.py           # Modul utama ekstraksi 34 fitur klasik terbaik
-│   ├── ekstraksi_fitur_sandal.ipynb # Notebook ekstraksi, visualisasi, & seleksi fitur
-│   └── rename_gambar.py             # Utilitas penamaan ulang gambar berurutan
+│   ├── main.ipynb                   # Notebook utama end-to-end berbasis 6 fase CRISP-DM
+│   └── rename_gambar.py             # Utilitas penamaan ulang dataset secara berurutan
 ├── hasil_ekstraksi/
-│   ├── fitur_ekstraksi_sandal.csv   # Output 34 fitur klasik terbaik
-│   └── fitur_terpilih_sandal.csv    # Output Top-15 fitur paling diskriminatif (dari notebook)
+│   ├── ekstraksi_fitur_image.csv    # Hasil ekstraksi 12 fitur dari 209 citra asli
+│   ├── train_data.csv               # Data latih berstrata (80% — 167 citra)
+│   └── test_data.csv                # Data uji berstrata (20% — 42 citra)
+├── model/
+│   └── model_sandal_ensemble.pkl    # 1 file Pipeline terpadu (StandardScaler + Ensemble + Metadata)
+├── static/
+│   └── style.css                    # Styling antarmuka web
+├── templates/
+│   └── index.html                   # Halaman utama aplikasi web (Live Stream & Upload)
+├── app.py                           # Server Flask untuk deteksi realtime & unggah foto
+├── realtime_cv2.py                  # Aplikasi kamera desktop berbasis OpenCV
 └── README.md                        # Dokumentasi proyek
 ```
 
 ---
 
-## 🔬 34 Fitur Klasik Terbaik (6 Kategori)
+## 12 Fitur Citra yang Diekstrak
 
-Fitur diringkas agar tidak berlebihan/redundan serta seimbang dengan jumlah sampel citra:
-
-1. **Warna (9 fitur)**:
-   `mean_red`, `std_red`, `mean_green`, `std_green`, `mean_blue`, `std_blue`, `mean_gray`, `std_gray`, `color_ccv_coherent_ratio`
-2. **Tekstur (7 fitur)**:
-   `glcm_contrast`, `glcm_homogeneity`, `glcm_energy`, `glcm_correlation`, `glcm_entropy`, `lbp_uniform_ratio`, `gabor_orientation_dominance`
-3. **Tepi & Gradien (6 fitur)**:
-   `hog_entropy`, `hog_dominant_ratio`, `edge_laplacian_var`, `edge_canny_density`, `edge_canny_spatial_spread`, `edge_canny_num_contours`
-4. **Bentuk & Geometri (6 fitur)**:
-   `shape_area_ratio`, `shape_solidity`, `shape_circularity`, `shape_eccentricity`, `shape_num_objects`, `hu_moment_1`
-5. **Titik Kunci (3 fitur)**:
-   `kp_density`, `kp_spatial_spread`, `kp_desc_diversity`
-6. **Domain Frekuensi (3 fitur)**:
-   `fft_high_energy_ratio`, `fft_spectral_entropy`, `dwt_detail_energy_ratio`
+1. **Warna RGB (6 fitur)**: `mean_red`, `mean_green`, `mean_blue`, `std_red`, `std_green`, `std_blue`
+2. **Tepi / Edge (2 fitur)**: `edge_laplacian_variance`, `edge_density` (Canny)
+3. **Tekstur GLCM (4 fitur)**: `glcm_contrast`, `glcm_homogeneity`, `glcm_energy`, `glcm_correlation`
 
 ---
 
-## 🚀 Cara Menjalankan
+## Cara Menjalankan
 
-### 1. Menjalankan Skrip Python
-Dari folder `uas/ProjectImageClasification`:
-```bash
-python code/ekstraksi_fitur.py
-```
+1. **Aplikasi Web (Streaming Kamera HP / Webcam & Upload Foto)**:
+   ```bash
+   python app.py
+   ```
+   Buka `http://127.0.0.1:5000` pada browser.
 
-### 2. Menjalankan Jupyter Notebook
-Buka file [`code/ekstraksi_fitur_sandal.ipynb`](code/ekstraksi_fitur_sandal.ipynb) melalui VS Code / Jupyter Lab dan jalankan seluruh sel untuk menghasilkan `hasil_ekstraksi/fitur_ekstraksi_sandal.csv`, `hasil_ekstraksi/fitur_terpilih_sandal.csv`, serta melihat perbandingan akurasi *5-Fold Cross-Validation* dan visualisasi Top-15 fitur terbaik.
+2. **Aplikasi Kamera Desktop (OpenCV)**:
+   ```bash
+   python realtime_cv2.py
+   ```
 
+3. **Eksperimen & Dokumentasi CRISP-DM**:
+   Buka file `code/main.ipynb` menggunakan VS Code atau Jupyter Notebook.

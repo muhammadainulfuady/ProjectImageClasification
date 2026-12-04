@@ -1,3 +1,4 @@
+import os
 import cv2
 import joblib
 import numpy as np
@@ -5,41 +6,37 @@ import pandas as pd
 import time
 from skimage.feature import graycomatrix, graycoprops
 
-# 1. Muat model, scaler, dan metadata
-MODEL_PATH = "model/model_sandal_xgboost.pkl"
-SCALER_PATH = "model/scaler_sandal.pkl"
-METADATA_PATH = "model/metadata_sandal.pkl"
+# 1. Muat satu file model Ensemble terpadu (Pipeline: StandardScaler + Ensemble + Metadata)
+MODEL_PATH = os.path.join("model", "model_sandal_ensemble.pkl")
 
-print("Memuat artefak model XGBoost...")
+print("Memuat model Ensemble terpadu...")
 model = joblib.load(MODEL_PATH)
-scaler = joblib.load(SCALER_PATH)
-metadata = joblib.load(METADATA_PATH)
-fitur_cols = metadata["features"]
-OPTIMAL_THRESHOLD = metadata.get("optimal_threshold", 0.60)
-print(f"Model siap! Ambang batas Rapi: {OPTIMAL_THRESHOLD * 100}%")
+fitur_cols = list(model.feature_names_in_)
+OPTIMAL_THRESHOLD = float(getattr(model, "optimal_threshold_", 0.50))
+MODEL_NAME = getattr(model, "model_name_", "Soft Voting Ensemble")
+print(f"Model '{MODEL_NAME}' siap! Ambang batas Rapi: {OPTIMAL_THRESHOLD * 100:.0f}%")
 
 def ekstrak_12_fitur(img_crop):
-    """Ekstraksi 12 fitur citra dari area Region of Interest (RoI)."""
-    img_resized = cv2.resize(img_crop, (256, 256))
-    gray = cv2.cvtColor(img_resized, cv2.COLOR_BGR2GRAY)
-    
-    r = img_resized[:, :, 2]
-    g = img_resized[:, :, 1]
-    b = img_resized[:, :, 0]
+    """Ekstraksi 12 fitur citra dari area Region of Interest (RoI) secara konsisten dengan dataset."""
+    gray = cv2.cvtColor(img_crop, cv2.COLOR_BGR2GRAY)
+
+    r = img_crop[:, :, 2]
+    g = img_crop[:, :, 1]
+    b = img_crop[:, :, 0]
     mean_red, std_red = float(np.mean(r)), float(np.std(r))
     mean_green, std_green = float(np.mean(g)), float(np.std(g))
     mean_blue, std_blue = float(np.mean(b)), float(np.std(b))
-    
+
     edge_laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     canny = cv2.Canny(gray, 100, 200)
-    edge_density = float(np.sum(canny > 0) / (256 * 256))
-    
+    edge_density = float(np.sum(canny > 0) / gray.size)
+
     glcm = graycomatrix(gray, distances=[1], angles=[0], levels=256, symmetric=True, normed=True)
     glcm_contrast = float(graycoprops(glcm, 'contrast')[0, 0])
     glcm_homogeneity = float(graycoprops(glcm, 'homogeneity')[0, 0])
     glcm_energy = float(graycoprops(glcm, 'energy')[0, 0])
     glcm_correlation = float(graycoprops(glcm, 'correlation')[0, 0])
-    
+
     return {
         "mean_red": mean_red, "mean_green": mean_green, "mean_blue": mean_blue,
         "std_red": std_red, "std_green": std_green, "std_blue": std_blue,
@@ -90,9 +87,8 @@ def main():
             
             fitur_dict = ekstrak_12_fitur(roi)
             df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
-            X_scaled = scaler.transform(df_fitur)
             
-            prob_rapi = float(model.predict_proba(X_scaled)[0, 1])
+            prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
             prob_berantakan = 1.0 - prob_rapi
             
             if prob_rapi >= OPTIMAL_THRESHOLD:
@@ -118,7 +114,7 @@ def main():
         # Instruksi footer
         cv2.putText(frame, "Posisikan sandal di dalam kotak | Tekan 'q' untuk keluar", (x1, y2 + 25), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
 
-        cv2.imshow("Deteksi Kerapian Sandal Realtime (XGBoost)", frame)
+        cv2.imshow(f"Deteksi Kerapian Sandal Realtime ({MODEL_NAME})", frame)
         
         if cv2.waitKey(1) & 0xFF == ord('q'):
             break

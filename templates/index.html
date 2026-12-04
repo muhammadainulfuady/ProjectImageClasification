@@ -139,7 +139,7 @@
 
                     <!-- PROBABILITY METERS -->
                     <div class="meters-section">
-                        <h3>Probabilitas Prediksi (Ambang Batas: <span id="threshText">60%</span>)</h3>
+                        <h3>Probabilitas Prediksi (Ambang Batas: <span id="threshText">50%</span>)</h3>
                         
                         <div class="meter-item">
                             <div class="meter-header">
@@ -164,7 +164,7 @@
 
                     <!-- REALTIME FPS / SPEED BADGE -->
                     <div class="info-pill-row">
-                        <span class="info-tag">Model: XGBoost Classifier</span>
+                        <span class="info-tag" id="modelNameTag">Model: Soft Voting Ensemble</span>
                         <span class="info-tag" id="inferSpeedTag">Mode: Streaming Realtime</span>
                     </div>
                 </div>
@@ -173,7 +173,12 @@
 
         <!-- FOOTER -->
         <footer class="footer">
-            <p>Proyek Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026</p>
+            <p><strong>Proyek Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026</strong></p>
+            <p style="margin-top: 6px;">
+                Muhammad Ainul Fuady (240411100009) &bull;
+                Irwan Dwi Mukhlisin (240411100010) &bull;
+                A. Fikri Mutawakkil (240411100105)
+            </p>
         </footer>
     </div>
 
@@ -204,6 +209,7 @@
         const valBerantakan = document.getElementById('valBerantakan');
         const barRapi = document.getElementById('barRapi');
         const barBerantakan = document.getElementById('barBerantakan');
+        const modelNameTag = document.getElementById('modelNameTag');
         const inferSpeedTag = document.getElementById('inferSpeedTag');
 
         let isStreaming = false;
@@ -335,6 +341,9 @@
             confidenceText.innerText = res.confidence + '% Keyakinan';
             deskripsiHasil.innerText = res.deskripsi;
             threshText.innerText = res.threshold_used + '%';
+            if (res.model_name) {
+                modelNameTag.innerText = 'Model: ' + res.model_name;
+            }
 
             valRapi.innerText = res.prob_rapi + '%';
             valBerantakan.innerText = res.prob_berantakan + '%';

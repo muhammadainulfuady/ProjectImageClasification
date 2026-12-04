@@ -12,19 +12,16 @@ from skimage.feature import graycomatrix, graycoprops
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
-# Path artefak model
-MODEL_PATH = os.path.join("model", "model_sandal_xgboost.pkl")
-SCALER_PATH = os.path.join("model", "scaler_sandal.pkl")
-METADATA_PATH = os.path.join("model", "metadata_sandal.pkl")
+# Path artefak model tunggal (Pipeline: StandardScaler + Ensemble + Metadata)
+MODEL_PATH = os.path.join("model", "model_sandal_ensemble.pkl")
 
-# Muat model, scaler, dan metadata
-print("Memuat artefak model...")
+# Muat satu file model terpadu
+print("Memuat model Ensemble terpadu...")
 model = joblib.load(MODEL_PATH)
-scaler = joblib.load(SCALER_PATH)
-metadata = joblib.load(METADATA_PATH)
-fitur_cols = metadata["features"]
-OPTIMAL_THRESHOLD = metadata.get("optimal_threshold", 0.60)
-print(f"Model berhasil dimuat (Threshold: {OPTIMAL_THRESHOLD})")
+fitur_cols = list(model.feature_names_in_)
+OPTIMAL_THRESHOLD = float(getattr(model, "optimal_threshold_", 0.50))
+MODEL_NAME = getattr(model, "model_name_", "Soft Voting Ensemble")
+print(f"Model '{MODEL_NAME}' berhasil dimuat (Threshold: {OPTIMAL_THRESHOLD})")
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "bmp"}
 
@@ -44,6 +41,7 @@ current_status = {
     "prob_rapi": 0.0,
     "prob_berantakan": 0.0,
     "threshold_used": int(OPTIMAL_THRESHOLD * 100),
+    "model_name": MODEL_NAME,
     "color": "secondary",
     "deskripsi": "Buka link di HP dan klik 'Mulai Siaran Kamera HP' untuk menyiarkan video ke laptop.",
     "has_live_feed": False
@@ -52,28 +50,33 @@ current_status = {
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def ekstrak_12_fitur(img):
-    """Ekstraksi otomatis 12 fitur citra dari gambar/crop."""
-    img_resized = cv2.resize(img, (256, 256))
-    gray = cv2.cvtColor(img_resized, cv2.COLOR_BGR2GRAY)
-    
-    r = img_resized[:, :, 2]
-    g = img_resized[:, :, 1]
-    b = img_resized[:, :, 0]
+def ekstrak_12_fitur(img, max_dim=None):
+    """Ekstraksi otomatis 12 fitur citra (konsisten dengan pipeline pelatihan dataset)."""
+    if max_dim is not None and max(img.shape[:2]) > max_dim:
+        scale = max_dim / float(max(img.shape[:2]))
+        new_w = max(1, int(img.shape[1] * scale))
+        new_h = max(1, int(img.shape[0] * scale))
+        img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+    r = img[:, :, 2]
+    g = img[:, :, 1]
+    b = img[:, :, 0]
     mean_red, std_red = float(np.mean(r)), float(np.std(r))
     mean_green, std_green = float(np.mean(g)), float(np.std(g))
     mean_blue, std_blue = float(np.mean(b)), float(np.std(b))
-    
+
     edge_laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     canny = cv2.Canny(gray, 100, 200)
-    edge_density = float(np.sum(canny > 0) / (256 * 256))
-    
+    edge_density = float(np.sum(canny > 0) / gray.size)
+
     glcm = graycomatrix(gray, distances=[1], angles=[0], levels=256, symmetric=True, normed=True)
     glcm_contrast = float(graycoprops(glcm, 'contrast')[0, 0])
     glcm_homogeneity = float(graycoprops(glcm, 'homogeneity')[0, 0])
     glcm_energy = float(graycoprops(glcm, 'energy')[0, 0])
     glcm_correlation = float(graycoprops(glcm, 'correlation')[0, 0])
-    
+
     return {
         "mean_red": mean_red, "mean_green": mean_green, "mean_blue": mean_blue,
         "std_red": std_red, "std_green": std_green, "std_blue": std_blue,
@@ -82,13 +85,12 @@ def ekstrak_12_fitur(img):
         "glcm_energy": glcm_energy, "glcm_correlation": glcm_correlation
     }
 
-def proses_prediksi(img):
-    """Fungsi helper untuk prediksi satu citra."""
-    fitur_dict = ekstrak_12_fitur(img)
+def proses_prediksi(img, max_dim=None):
+    """Fungsi helper untuk prediksi satu citra menggunakan Pipeline Ensemble tunggal."""
+    fitur_dict = ekstrak_12_fitur(img, max_dim=max_dim)
     df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
-    X_scaled = scaler.transform(df_fitur)
 
-    prob_rapi = float(model.predict_proba(X_scaled)[0, 1])
+    prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
     prob_berantakan = 1.0 - prob_rapi
 
     if prob_rapi >= OPTIMAL_THRESHOLD:
@@ -109,6 +111,7 @@ def proses_prediksi(img):
         "prob_rapi": round(prob_rapi * 100, 1),
         "prob_berantakan": round(prob_berantakan * 100, 1),
         "threshold_used": int(OPTIMAL_THRESHOLD * 100),
+        "model_name": MODEL_NAME,
         "color": color,
         "deskripsi": deskripsi
     }
@@ -152,11 +155,10 @@ def generate_frames():
         if now - last_infer_time >= infer_interval:
             last_infer_time = now
             try:
-                fitur_dict = ekstrak_12_fitur(roi)
+                fitur_dict = ekstrak_12_fitur(roi, max_dim=960)
                 df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
-                X_scaled = scaler.transform(df_fitur)
 
-                prob_rapi = float(model.predict_proba(X_scaled)[0, 1])
+                prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
                 prob_berantakan = 1.0 - prob_rapi
 
                 if prob_rapi >= OPTIMAL_THRESHOLD:
@@ -178,6 +180,7 @@ def generate_frames():
                     "prob_rapi": round(prob_rapi * 100, 1),
                     "prob_berantakan": round(prob_berantakan * 100, 1),
                     "threshold_used": int(OPTIMAL_THRESHOLD * 100),
+                    "model_name": MODEL_NAME,
                     "color": color_name,
                     "deskripsi": deskripsi
                 }
@@ -323,7 +326,7 @@ def predict_frame():
         y1 = int((h - box_h) / 2)
         roi = frame[y1:y1 + box_h, x1:x1 + box_w]
 
-        hasil = proses_prediksi(roi)
+        hasil = proses_prediksi(roi, max_dim=960)
 
         # Update status global untuk disinkronkan ke monitor laptop
         current_status = {
@@ -332,6 +335,7 @@ def predict_frame():
             "prob_rapi": hasil["prob_rapi"],
             "prob_berantakan": hasil["prob_berantakan"],
             "threshold_used": hasil["threshold_used"],
+            "model_name": MODEL_NAME,
             "color": hasil["color"],
             "deskripsi": hasil["deskripsi"],
             "has_live_feed": True
