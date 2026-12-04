@@ -11,7 +11,7 @@
     <div class="container">
         <!-- HEADER -->
         <header class="header">
-            <div class="logo-badge">Computer Vision & Pengolahan Citra Digital</div>
+            <div class="logo-badge">Proyek Sains Data (PSD)</div>
             <h1>Klasifikasi Kerapian Sandal</h1>
             <p class="subtitle">Deteksi otomatis kondisi sandal <strong>Rapi</strong> atau <strong>Berantakan</strong> secara <strong>Realtime Kontinu</strong> langsung melalui webcam atau kamera HP.</p>
         </header>
@@ -60,12 +60,11 @@
                     <!-- INPUT URL KHUSUS KAMERA HP -->
                     <div id="ipCamInputWrapper" style="margin-top: 10px;">
                         <label for="ipCamUrl" class="select-label">Alamat IP Kamera HP:</label>
-                        <input type="text" id="ipCamUrl" class="camera-dropdown" value="http://192.168.18.37:8080" placeholder="Contoh: http://192.168.18.37:8080" style="margin-top: 4px; font-weight: bold; color: #1e40af;">
-                        <div class="tip-box" style="margin-top: 8px;">
-                            <div class="tip-title">IP Kamera HP Terdeteksi:</div>
-                            <p class="tip-desc">
-                                Alamat <strong>http://192.168.18.37:8080</strong> sudah otomatis terisi. Pastikan IP Webcam di HP tetap menyala, lalu klik tombol <strong>"Mulai Streaming Kamera"</strong> di bawah.
-                            </p>
+                        <div style="display: flex; gap: 8px; margin-top: 4px;">
+                            <input type="text" id="ipCamUrl" class="camera-dropdown" value="" placeholder="Mendeteksi IP otomatis..." style="flex: 1; font-weight: bold; color: #1e40af;">
+                            <button id="btnDetectIp" type="button" class="btn btn-secondary" onclick="detectIpCamera(true)" style="white-space: nowrap; padding: 0 14px; font-size: 0.85rem; cursor: pointer;">
+                                <span id="btnDetectIpText">Deteksi Otomatis</span>
+                            </button>
                         </div>
                     </div>
 
@@ -133,7 +132,6 @@
                     <!-- STATUS BADGE -->
                     <div class="badge-container">
                         <span id="statusBadge" class="status-badge">MEMPROSES...</span>
-                        <span id="confidenceText" class="confidence-pill">0% Keyakinan</span>
                     </div>
                     <p id="deskripsiHasil" class="deskripsi-text"></p>
 
@@ -161,19 +159,13 @@
                             </div>
                         </div>
                     </div>
-
-                    <!-- REALTIME FPS / SPEED BADGE -->
-                    <div class="info-pill-row">
-                        <span class="info-tag" id="modelNameTag">Model: Soft Voting Ensemble</span>
-                        <span class="info-tag" id="inferSpeedTag">Mode: Streaming Realtime</span>
-                    </div>
                 </div>
             </div>
         </div>
 
         <!-- FOOTER -->
         <footer class="footer">
-            <p><strong>Proyek Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026</strong></p>
+            <p><strong>Proyek Sains Data (PSD) — Teknik Informatika 2026</strong></p>
             <p style="margin-top: 6px;">
                 Muhammad Ainul Fuady (240411100009) &bull;
                 Irwan Dwi Mukhlisin (240411100010) &bull;
@@ -194,6 +186,8 @@
         const cameraSourceSelect = document.getElementById('cameraSourceSelect');
         const ipCamInputWrapper = document.getElementById('ipCamInputWrapper');
         const ipCamUrl = document.getElementById('ipCamUrl');
+        const btnDetectIp = document.getElementById('btnDetectIp');
+        const btnDetectIpText = document.getElementById('btnDetectIpText');
         const btnToggleStream = document.getElementById('btnToggleStream');
         const btnStreamText = document.getElementById('btnStreamText');
         const btnStreamSpinner = document.getElementById('btnStreamSpinner');
@@ -202,15 +196,12 @@
         const emptyResult = document.getElementById('emptyResult');
         const resultContent = document.getElementById('resultContent');
         const statusBadge = document.getElementById('statusBadge');
-        const confidenceText = document.getElementById('confidenceText');
         const deskripsiHasil = document.getElementById('deskripsiHasil');
         const threshText = document.getElementById('threshText');
         const valRapi = document.getElementById('valRapi');
         const valBerantakan = document.getElementById('valBerantakan');
         const barRapi = document.getElementById('barRapi');
         const barBerantakan = document.getElementById('barBerantakan');
-        const modelNameTag = document.getElementById('modelNameTag');
-        const inferSpeedTag = document.getElementById('inferSpeedTag');
 
         let isStreaming = false;
         let statusPollTimer = null;
@@ -231,12 +222,54 @@
             stopStream();
         });
 
-        // 3. Dropdown sumber kamera
+        // 3. Dropdown sumber kamera & Deteksi Otomatis IP Kamera HP di jaringan Wi-Fi
         cameraSourceSelect.addEventListener('change', () => {
             if (cameraSourceSelect.value === 'hp') {
                 ipCamInputWrapper.style.display = 'block';
+                if (!ipCamUrl.value.trim()) {
+                    detectIpCamera(false);
+                }
             } else {
                 ipCamInputWrapper.style.display = 'none';
+            }
+        });
+
+        async function detectIpCamera(forceOverwrite = false) {
+            btnDetectIp.disabled = true;
+            btnDetectIpText.innerText = 'Memindai...';
+            ipCamUrl.placeholder = 'Mendeteksi IP Kamera HP...';
+
+            try {
+                const res = await fetch('/detect_ip_cam');
+                const data = await res.json();
+
+                if (data.found && data.camera_url) {
+                    if (forceOverwrite || !ipCamUrl.value.trim()) {
+                        ipCamUrl.value = data.camera_url;
+                        localStorage.setItem('savedIpCamUrl', data.camera_url);
+                    }
+                    return data.camera_url;
+                } else {
+                    const saved = localStorage.getItem('savedIpCamUrl');
+                    if (!forceOverwrite && saved && !ipCamUrl.value.trim()) {
+                        ipCamUrl.value = saved;
+                    }
+                    ipCamUrl.placeholder = data.example_url ? `Contoh: ${data.example_url}` : 'Contoh: http://192.168.43.1:8080';
+                    return '';
+                }
+            } catch (err) {
+                ipCamUrl.placeholder = 'Contoh: http://192.168.43.1:8080';
+                return '';
+            } finally {
+                btnDetectIp.disabled = false;
+                btnDetectIpText.innerText = 'Deteksi Otomatis';
+            }
+        }
+
+        // Jalankan deteksi IP otomatis begitu halaman dibuka
+        window.addEventListener('DOMContentLoaded', () => {
+            if (cameraSourceSelect.value === 'hp') {
+                detectIpCamera(false);
             }
         });
 
@@ -259,7 +292,11 @@
                 if (cameraSourceSelect.value === 'hp') {
                     cameraSource = ipCamUrl.value.trim();
                     if (!cameraSource) {
-                        alert('Silakan masukkan alamat IP kamera HP (contoh: http://192.168.18.37:8080)');
+                        btnStreamText.innerText = 'Mendeteksi IP Kamera HP...';
+                        cameraSource = await detectIpCamera(true);
+                    }
+                    if (!cameraSource) {
+                        alert('Kamera HP belum terdeteksi di jaringan ini.\nPastikan aplikasi IP Webcam di HP sudah klik "Start Server" dan satu Wi-Fi/Hotspot dengan laptop, atau masukkan alamat IP-nya secara manual.');
                         return;
                     }
                 }
@@ -277,6 +314,10 @@
                     return;
                 }
 
+                if (cameraSourceSelect.value === 'hp') {
+                    localStorage.setItem('savedIpCamUrl', cameraSource);
+                }
+
                 // Tampilkan video stream realtime dari kamera
                 liveStreamImg.src = '/video_feed?' + new Date().getTime();
                 liveStreamImg.style.display = 'block';
@@ -289,7 +330,6 @@
 
                 emptyResult.style.display = 'none';
                 resultContent.style.display = 'block';
-                inferSpeedTag.innerText = cameraSourceSelect.value === 'hp' ? 'Streaming Kamera HP (Realtime 30 FPS)' : 'Webcam Laptop (Realtime 30 FPS)';
 
                 // Mulai polling status prediksi
                 statusPollTimer = setInterval(pollStreamStatus, 200);
@@ -338,12 +378,8 @@
         function updateUIResults(res) {
             statusBadge.innerText = res.prediksi;
             statusBadge.className = 'status-badge ' + (res.color === 'success' ? 'badge-green' : res.color === 'danger' ? 'badge-red' : '');
-            confidenceText.innerText = res.confidence + '% Keyakinan';
             deskripsiHasil.innerText = res.deskripsi;
             threshText.innerText = res.threshold_used + '%';
-            if (res.model_name) {
-                modelNameTag.innerText = 'Model: ' + res.model_name;
-            }
 
             valRapi.innerText = res.prob_rapi + '%';
             valBerantakan.innerText = res.prob_berantakan + '%';
@@ -425,7 +461,6 @@
 
                 emptyResult.style.display = 'none';
                 resultContent.style.display = 'block';
-                inferSpeedTag.innerText = 'Hasil: Prediksi Citra';
                 updateUIResults(res);
 
             } catch (err) {

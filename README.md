@@ -1,6 +1,6 @@
 # Klasifikasi Kerapian Sandal (Rapi vs Berantakan) — CRISP-DM & Ensemble Learning
 
-Proyek **Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026** untuk mendeteksi kerapian sandal (**Rapi** vs **Berantakan**) secara otomatis menggunakan ekstraksi **12 fitur citra klasik** dan metode **Ensemble Learning (`Soft Voting: XGBoost + Random Forest + Extra Trees`)**.
+Proyek **Proyek Sains Data (PSD) — Teknik Informatika 2026** untuk mendeteksi kerapian sandal (**Rapi** vs **Berantakan**) secara otomatis menggunakan ekstraksi **18 fitur citra terstandarisasi** (warna RGB, tepi & kesejajaran orientasi sudut, multi-GLCM, serta cakupan spasial objek), aturan domain **Lantai Kosong = Rapi**, dan metode **Ensemble Learning (`Soft Voting`)**.
 
 ## Anggota Kelompok
 
@@ -17,15 +17,15 @@ Proyek **Pengolahan Sinyal Digital (PSD) — Teknik Informatika 2026** untuk men
 ```text
 image-detection/
 ├── data/
-│   ├── berantakan/                  # 104 citra sandal berantakan
-│   └── rapi/                        # 105 citra sandal rapi
+│   ├── berantakan/                  # 201 citra sandal berantakan
+│   └── rapi/                        # 202 citra sandal rapi
 ├── code/
 │   ├── main.ipynb                   # Notebook utama end-to-end berbasis 6 fase CRISP-DM
 │   └── rename_gambar.py             # Utilitas penamaan ulang dataset secara berurutan
 ├── hasil_ekstraksi/
-│   ├── ekstraksi_fitur_image.csv    # Hasil ekstraksi 12 fitur dari 209 citra asli
-│   ├── train_data.csv               # Data latih berstrata (80% — 167 citra)
-│   └── test_data.csv                # Data uji berstrata (20% — 42 citra)
+│   ├── ekstraksi_fitur_image.csv    # Hasil ekstraksi 18 fitur dari 403 citra asli
+│   ├── train_data.csv               # Data latih berstrata (80% — 322 citra)
+│   └── test_data.csv                # Data uji berstrata (20% — 81 citra)
 ├── model/
 │   └── model_sandal_ensemble.pkl    # 1 file Pipeline terpadu (StandardScaler + Ensemble + Metadata)
 ├── static/
@@ -39,11 +39,12 @@ image-detection/
 
 ---
 
-## 12 Fitur Citra yang Diekstrak
+## 18 Fitur Citra yang Diekstrak
 
 1. **Warna RGB (6 fitur)**: `mean_red`, `mean_green`, `mean_blue`, `std_red`, `std_green`, `std_blue`
-2. **Tepi / Edge (2 fitur)**: `edge_laplacian_variance`, `edge_density` (Canny)
-3. **Tekstur GLCM (4 fitur)**: `glcm_contrast`, `glcm_homogeneity`, `glcm_energy`, `glcm_correlation`
+2. **Tepi & Kesejajaran Orientasi Sudut (5 fitur)**: `edge_laplacian_variance`, `edge_density`, `orient_entropy`, `orient_dominance`, `orient_top2_ratio`
+3. **Tekstur Multi-Arah GLCM (4 fitur)**: `glcm_contrast`, `glcm_homogeneity`, `glcm_energy`, `glcm_correlation`
+4. **Cakupan & Sebaran Spasial Objek (3 fitur)**: `obj_coverage`, `spatial_spread_x`, `spatial_spread_y` (dilengkapi detektor morfologi lantai kosong otomatis dianggap **Rapi**)
 
 ---
 

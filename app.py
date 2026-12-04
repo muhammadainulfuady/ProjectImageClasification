@@ -1,4 +1,10 @@
 import os
+import re
+import subprocess
+import ipaddress
+import socket
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import cv2
 import joblib
 import time
@@ -50,44 +56,270 @@ current_status = {
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def ekstrak_12_fitur(img, max_dim=None):
-    """Ekstraksi otomatis 12 fitur citra (konsisten dengan pipeline pelatihan dataset)."""
-    if max_dim is not None and max(img.shape[:2]) > max_dim:
-        scale = max_dim / float(max(img.shape[:2]))
-        new_w = max(1, int(img.shape[1] * scale))
-        new_h = max(1, int(img.shape[0] * scale))
-        img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+def get_local_wifi_ip():
+    """Mendapatkan alamat IPv4 lokal aktif dari jaringan Wi-Fi / Hotspot saat ini."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.5)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except Exception:
+        pass
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                return ip
+    except Exception:
+        pass
+    return "127.0.0.1"
 
-    r = img[:, :, 2]
-    g = img[:, :, 1]
-    b = img[:, :, 0]
+
+def get_active_network_info():
+    """Mendapatkan IP lokal dan subnet jaringan aktif (mendukung /24 maupun jaringan lebar seperti /21 kampus)."""
+    local_ip = get_local_wifi_ip()
+    if local_ip == "127.0.0.1":
+        return local_ip, None
+
+    try:
+        out = subprocess.check_output(["ipconfig"], text=True, encoding="oem", errors="ignore", timeout=2)
+        blocks = re.split(r"\r?\n(?=\S)", out)
+        for block in blocks:
+            if local_ip in block:
+                m_mask = re.search(r"Subnet Mask[.\s]*:\s*([\d.]+)", block, re.IGNORECASE)
+                if m_mask:
+                    mask = m_mask.group(1).strip()
+                    net = ipaddress.IPv4Network(f"{local_ip}/{mask}", strict=False)
+                    return local_ip, net
+    except Exception:
+        pass
+
+    return local_ip, ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
+
+
+def get_arp_neighbors(local_ip):
+    """Mengambil daftar IP perangkat aktif yang sudah tercatat di tabel ARP Windows."""
+    arp_ips = []
+    try:
+        out = subprocess.check_output(["arp", "-a"], text=True, encoding="oem", errors="ignore", timeout=2)
+        for ip_match in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", out):
+            if (
+                ip_match != local_ip
+                and not ip_match.startswith(("127.", "224.", "239.", "255."))
+                and not ip_match.endswith(".255")
+                and ip_match not in arp_ips
+            ):
+                arp_ips.append(ip_match)
+    except Exception:
+        pass
+    return arp_ips
+
+
+def _probe_ip_cam_candidate(ip_Port):
+    """Mengecek apakah (ip, port) adalah server aplikasi IP Webcam (8080) atau DroidCam (4747)."""
+    ip, port = ip_Port
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.22)
+            if sock.connect_ex((ip, port)) != 0:
+                return None
+    except Exception:
+        return None
+
+    check_paths = ["/shot.jpg", "/status.json", "/video"] if port == 8080 else ["/video", "/mjpegfeed"]
+    for path in check_paths:
+        url_test = f"http://{ip}:{port}{path}"
+        try:
+            req = urllib.request.Request(url_test, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=0.7) as resp:
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                if resp.status == 200 and any(k in ctype for k in ["image", "json", "multipart", "octet-stream"]):
+                    return f"http://{ip}:{port}"
+        except Exception:
+            continue
+    return None
+
+
+def discover_phone_ip_camera(requester_ip=None):
+    """Memindai tabel ARP, Hotspot gateway, dan seluruh subnet aktif (termasuk /21-/24) secara cepat."""
+    local_ip, network = get_active_network_info()
+    parts = local_ip.split(".")
+    subnet_prefix = ".".join(parts[:3]) if len(parts) == 4 and local_ip != "127.0.0.1" else None
+
+    # Tahap 1: Cek perangkat prioritas (pengakses, gateway Hotspot HP, dan tabel ARP aktif) -> sangat cepat (<0.5s)
+    priority_ips = []
+    if requester_ip and not requester_ip.startswith("127.") and requester_ip != local_ip:
+        priority_ips.append(requester_ip)
+
+    for gw in ([f"{subnet_prefix}.1"] if subnet_prefix else []) + ["192.168.43.1", "192.168.137.1", "172.20.10.1"]:
+        if gw not in priority_ips and gw != local_ip:
+            priority_ips.append(gw)
+
+    for arp_ip in get_arp_neighbors(local_ip):
+        if arp_ip not in priority_ips:
+            priority_ips.append(arp_ip)
+
+    if priority_ips:
+        prio_tasks = [(ip, 8080) for ip in priority_ips] + [(ip, 4747) for ip in priority_ips]
+        with ThreadPoolExecutor(max_workers=min(64, len(prio_tasks))) as executor:
+            futures = [executor.submit(_probe_ip_cam_candidate, t) for t in prio_tasks]
+            for fut in as_completed(futures):
+                found_url = fut.result()
+                if found_url:
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    return local_ip, subnet_prefix, found_url
+
+    # Tahap 2: Pindai subnet penuh (mendukung /24 rumah/hotspot hingga /21 Wi-Fi besar maks 2048 host)
+    if network is not None:
+        seen = set(priority_ips) | {local_ip}
+        # Prioritaskan blok /24 yang sama dulu, baru blok tetangga di dalam subnet yang sama
+        same_24 = [
+            f"{subnet_prefix}.{i}"
+            for i in range(1, 255)
+            if subnet_prefix and f"{subnet_prefix}.{i}" not in seen
+        ]
+        seen.update(same_24)
+
+        other_hosts = []
+        if network.num_addresses <= 2048:
+            other_hosts = [str(h) for h in network.hosts() if str(h) not in seen]
+
+        scan_ips = same_24 + other_hosts
+        # Port 8080 adalah default utama IP Webcam Android
+        tasks = [(ip, 8080) for ip in scan_ips]
+        if len(scan_ips) <= 256:
+            tasks += [(ip, 4747) for ip in scan_ips]
+
+        if tasks:
+            with ThreadPoolExecutor(max_workers=128) as executor:
+                futures = [executor.submit(_probe_ip_cam_candidate, t) for t in tasks]
+                for fut in as_completed(futures):
+                    found_url = fut.result()
+                    if found_url:
+                        executor.shutdown(wait=False, cancel_futures=True)
+                        return local_ip, subnet_prefix, found_url
+
+    return local_ip, subnet_prefix, None
+
+EMPTY_FLOOR_THRESHOLD = 0.020  # Rasio objek < 2.0% dianggap hanya lantai kosong -> RAPI
+
+
+def hitung_rasio_objek_lantai(img):
+    """Mendeteksi apakah citra hanya berisi lantai kosong (mengabaikan bayangan halus & garis nat keramik)."""
+    h, w = img.shape[:2]
+    scale = 512.0 / max(h, w)
+    im = cv2.resize(img, (max(64, int(w * scale)), max(64, int(h * scale))), interpolation=cv2.INTER_AREA)
+
+    lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32)
+    bg = cv2.GaussianBlur(lab, (0, 0), sigmaX=35, sigmaY=35)
+    diff = np.sqrt(
+        (lab[:, :, 0] - bg[:, :, 0]) ** 2
+        + 1.8 * (lab[:, :, 1] - bg[:, :, 1]) ** 2
+        + 1.8 * (lab[:, :, 2] - bg[:, :, 2]) ** 2
+    )
+    mask = (diff > 24.0).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    clean_blobs = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    return float(np.sum(clean_blobs > 0) / clean_blobs.size)
+
+
+def ekstrak_fitur_citra(img):
+    """Ekstraksi otomatis 18 fitur citra terstandarisasi (Warna RGB, Tepi & Orientasi Sudut, Multi-GLCM, & Spasial Objek)."""
+    h, w = img.shape[:2]
+    scale = 640.0 / max(h, w)
+    if scale < 1.0:
+        img_std = cv2.resize(img, (max(32, int(w * scale)), max(32, int(h * scale))), interpolation=cv2.INTER_AREA)
+    else:
+        img_std = img
+
+    gray = cv2.cvtColor(img_std, cv2.COLOR_BGR2GRAY)
+    lab = cv2.cvtColor(img_std, cv2.COLOR_BGR2LAB)
+
+    # 1. Fitur Warna RGB (6 fitur)
+    b, g, r = img_std[:, :, 0], img_std[:, :, 1], img_std[:, :, 2]
     mean_red, std_red = float(np.mean(r)), float(np.std(r))
     mean_green, std_green = float(np.mean(g)), float(np.std(g))
     mean_blue, std_blue = float(np.mean(b)), float(np.std(b))
 
+    # 2. Fitur Tepi & Kesejajaran Orientasi Sudut (5 fitur)
     edge_laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    canny = cv2.Canny(gray, 100, 200)
+    canny = cv2.Canny(gray, 80, 180)
     edge_density = float(np.sum(canny > 0) / gray.size)
 
-    glcm = graycomatrix(gray, distances=[1], angles=[0], levels=256, symmetric=True, normed=True)
-    glcm_contrast = float(graycoprops(glcm, 'contrast')[0, 0])
-    glcm_homogeneity = float(graycoprops(glcm, 'homogeneity')[0, 0])
-    glcm_energy = float(graycoprops(glcm, 'energy')[0, 0])
-    glcm_correlation = float(graycoprops(glcm, 'correlation')[0, 0])
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag, ang = cv2.cartToPolar(gx, gy, angleInDegrees=True)
+    ang_180 = np.mod(ang, 180.0)
+    strong_mask = mag > np.percentile(mag, 75)
+    hist_ang, _ = np.histogram(ang_180[strong_mask], bins=18, range=(0, 180), weights=mag[strong_mask])
+    prob_ang = hist_ang / (np.sum(hist_ang) + 1e-8)
+    orient_entropy = float(-np.sum(prob_ang * np.log2(prob_ang + 1e-12)))
+    orient_dominance = float(np.max(prob_ang))
+    orient_top2_ratio = float(np.sum(np.sort(prob_ang)[-2:]))
+
+    # 3. Fitur Tekstur Multi-Arah GLCM (4 fitur)
+    glcm = graycomatrix(
+        gray, distances=[1, 3],
+        angles=[0, np.pi / 4, np.pi / 2, 3 * np.pi / 4],
+        levels=256, symmetric=True, normed=True
+    )
+    glcm_contrast = float(np.mean(graycoprops(glcm, "contrast")))
+    glcm_homogeneity = float(np.mean(graycoprops(glcm, "homogeneity")))
+    glcm_energy = float(np.mean(graycoprops(glcm, "energy")))
+    glcm_correlation = float(np.mean(graycoprops(glcm, "correlation")))
+
+    # 4. Fitur Cakupan & Sebaran Spasial Objek (3 fitur)
+    med_l, med_a, med_b = np.median(lab[:, :, 0]), np.median(lab[:, :, 1]), np.median(lab[:, :, 2])
+    dist_lab = np.sqrt(
+        (lab[:, :, 0].astype(np.float32) - med_l) ** 2
+        + 1.5 * (lab[:, :, 1].astype(np.float32) - med_a) ** 2
+        + 1.5 * (lab[:, :, 2].astype(np.float32) - med_b) ** 2
+    )
+    fg_mask = (dist_lab > 26).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    fg_clean = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel)
+    obj_coverage = float(np.sum(fg_clean > 0) / fg_clean.size)
+
+    ys, xs = np.where(fg_clean > 0)
+    spatial_spread_x = float(np.std(xs / gray.shape[1])) if len(xs) > 20 else 0.0
+    spatial_spread_y = float(np.std(ys / gray.shape[0])) if len(ys) > 20 else 0.0
 
     return {
         "mean_red": mean_red, "mean_green": mean_green, "mean_blue": mean_blue,
         "std_red": std_red, "std_green": std_green, "std_blue": std_blue,
         "edge_laplacian_variance": edge_laplacian_var, "edge_density": edge_density,
+        "orient_entropy": orient_entropy, "orient_dominance": orient_dominance,
+        "orient_top2_ratio": orient_top2_ratio,
         "glcm_contrast": glcm_contrast, "glcm_homogeneity": glcm_homogeneity,
-        "glcm_energy": glcm_energy, "glcm_correlation": glcm_correlation
+        "glcm_energy": glcm_energy, "glcm_correlation": glcm_correlation,
+        "obj_coverage": obj_coverage,
+        "spatial_spread_x": spatial_spread_x, "spatial_spread_y": spatial_spread_y,
     }
 
+
 def proses_prediksi(img, max_dim=None):
-    """Fungsi helper untuk prediksi satu citra menggunakan Pipeline Ensemble tunggal."""
-    fitur_dict = ekstrak_12_fitur(img, max_dim=max_dim)
+    """Fungsi helper untuk prediksi satu citra (Lantai Kosong otomatis RAPI + Pipeline Ensemble)."""
+    blob_ratio = hitung_rasio_objek_lantai(img)
+    if blob_ratio < EMPTY_FLOOR_THRESHOLD:
+        prob_rapi = round(max(0.92, 1.0 - (blob_ratio / EMPTY_FLOOR_THRESHOLD) * 0.08), 3)
+        prob_berantakan = round(1.0 - prob_rapi, 3)
+        return {
+            "success": True,
+            "prediksi": "RAPI",
+            "confidence": round(prob_rapi * 100, 1),
+            "prob_rapi": round(prob_rapi * 100, 1),
+            "prob_berantakan": round(prob_berantakan * 100, 1),
+            "threshold_used": int(OPTIMAL_THRESHOLD * 100),
+            "model_name": MODEL_NAME,
+            "color": "success",
+            "deskripsi": "Lantai terdeteksi bersih tanpa objek sandal berserakan (dianggap Rapi)."
+        }
+
+    fitur_dict = ekstrak_fitur_citra(img)
     df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
 
     prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
@@ -155,31 +387,21 @@ def generate_frames():
         if now - last_infer_time >= infer_interval:
             last_infer_time = now
             try:
-                fitur_dict = ekstrak_12_fitur(roi, max_dim=960)
-                df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
-
-                prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
-                prob_berantakan = 1.0 - prob_rapi
-
-                if prob_rapi >= OPTIMAL_THRESHOLD:
-                    label_pred = "RAPI"
-                    confidence = prob_rapi * 100
-                    color_bgr = (34, 197, 94)  # Hijau (BGR)
-                    color_name = "success"
-                    deskripsi = "Sandal terdeteksi tertata rapi, simetris, dan sejajar."
-                else:
-                    label_pred = "BERANTAKAN"
-                    confidence = prob_berantakan * 100
-                    color_bgr = (239, 68, 68)  # Merah (BGR)
-                    color_name = "danger"
-                    deskripsi = "Sandal terdeteksi berantakan, posisinya menyilang atau tidak sejajar."
+                hasil_live = proses_prediksi(roi)
+                label_pred = hasil_live["prediksi"]
+                confidence = hasil_live["confidence"]
+                prob_rapi = hasil_live["prob_rapi"] / 100.0
+                prob_berantakan = hasil_live["prob_berantakan"] / 100.0
+                color_name = hasil_live["color"]
+                color_bgr = (34, 197, 94) if color_name == "success" else (239, 68, 68)
+                deskripsi = hasil_live["deskripsi"]
 
                 current_status = {
                     "prediksi": label_pred,
-                    "confidence": round(confidence, 1),
-                    "prob_rapi": round(prob_rapi * 100, 1),
-                    "prob_berantakan": round(prob_berantakan * 100, 1),
-                    "threshold_used": int(OPTIMAL_THRESHOLD * 100),
+                    "confidence": confidence,
+                    "prob_rapi": hasil_live["prob_rapi"],
+                    "prob_berantakan": hasil_live["prob_berantakan"],
+                    "threshold_used": hasil_live["threshold_used"],
                     "model_name": MODEL_NAME,
                     "color": color_name,
                     "deskripsi": deskripsi
@@ -210,6 +432,21 @@ def index():
 def video_feed():
     """Route streaming video MJPEG kontinu."""
     return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+
+@app.route("/detect_ip_cam", methods=["GET"])
+def detect_ip_cam():
+    """Endpoint deteksi otomatis alamat IP Kamera HP pada jaringan Wi-Fi / Hotspot aktif."""
+    local_ip, subnet_prefix, found_url = discover_phone_ip_camera(request.remote_addr)
+    example_url = f"http://{subnet_prefix}.xxx:8080" if subnet_prefix else "http://192.168.x.xxx:8080"
+    return jsonify({
+        "success": True,
+        "found": bool(found_url),
+        "camera_url": found_url or "",
+        "laptop_ip": local_ip,
+        "subnet_prefix": subnet_prefix or "",
+        "example_url": example_url,
+    })
 
 @app.route("/start_camera", methods=["POST"])
 def start_camera():
@@ -382,9 +619,10 @@ def predict():
     return jsonify(hasil)
 
 if __name__ == "__main__":
+    active_ip = get_local_wifi_ip()
     print("===============================================================")
     print("Server Flask Aktif (HTTP):")
     print("  - Akses Laptop : http://127.0.0.1:5000")
-    print("  - Akses HP     : http://192.168.18.23:5000")
+    print(f"  - Akses HP     : http://{active_ip}:5000")
     print("===============================================================")
     app.run(host="0.0.0.0", port=5000, debug=False)
