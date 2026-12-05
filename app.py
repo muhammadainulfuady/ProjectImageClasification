@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -394,6 +395,48 @@ def _camera_reader_loop():
             frame_cond.notify_all()
 
 
+def apply_temporal_smoothing(hasil_live, prob_window, last_label):
+    """Terapkan moving average 4-frame + hysteresis +/-2% untuk meredam kedipan label."""
+    prob_window.append(hasil_live["prob_rapi"] / 100.0)
+    avg_prob_rapi = float(np.mean(prob_window))
+    avg_prob_berantakan = 1.0 - avg_prob_rapi
+
+    if last_label == "RAPI":
+        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD - 0.02) else "BERANTAKAN"
+    elif last_label == "BERANTAKAN":
+        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD + 0.02) else "BERANTAKAN"
+    else:
+        pred_label = "RAPI" if avg_prob_rapi >= OPTIMAL_THRESHOLD else "BERANTAKAN"
+
+    if pred_label == "RAPI":
+        confidence = avg_prob_rapi * 100.0
+        color_name = "success"
+        color_bgr = (34, 197, 94)
+        deskripsi = (
+            hasil_live["deskripsi"]
+            if "Lantai terdeteksi bersih" in hasil_live["deskripsi"]
+            else "Sandal terdeteksi tertata rapi, simetris, dan sejajar."
+        )
+    else:
+        confidence = avg_prob_berantakan * 100.0
+        color_name = "danger"
+        color_bgr = (68, 68, 239)
+        deskripsi = "Sandal terdeteksi berantakan, posisinya menyilang atau tidak sejajar."
+
+    smoothed = {
+        "success": True,
+        "prediksi": pred_label,
+        "confidence": round(confidence, 1),
+        "prob_rapi": round(avg_prob_rapi * 100, 1),
+        "prob_berantakan": round(avg_prob_berantakan * 100, 1),
+        "threshold_used": hasil_live["threshold_used"],
+        "model_name": MODEL_NAME,
+        "color": color_name,
+        "deskripsi": deskripsi,
+    }
+    return smoothed, pred_label, color_bgr
+
+
 def _inference_worker_loop():
     """Thread terpisah untuk inferensi AI asinkron dengan peredam antar-frame (Temporal Smoothing 4 frame)."""
     global camera_active, current_status, latest_overlay
@@ -419,53 +462,20 @@ def _inference_worker_loop():
 
         try:
             hasil_live = proses_prediksi(roi)
-            prob_window.append(hasil_live["prob_rapi"] / 100.0)
-            avg_prob_rapi = float(np.mean(prob_window))
-            avg_prob_berantakan = 1.0 - avg_prob_rapi
-
-            # Hysteresis tipis (+/- 2%) agar label tidak kedip-kedip di ambang batas
-            if last_label == "RAPI":
-                pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD - 0.02) else "BERANTAKAN"
-            elif last_label == "BERANTAKAN":
-                pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD + 0.02) else "BERANTAKAN"
-            else:
-                pred_label = "RAPI" if avg_prob_rapi >= OPTIMAL_THRESHOLD else "BERANTAKAN"
-            last_label = pred_label
-
-            if pred_label == "RAPI":
-                confidence = avg_prob_rapi * 100.0
-                color_name = "success"
-                color_bgr = (34, 197, 94)
-                deskripsi = (
-                    hasil_live["deskripsi"]
-                    if "Lantai terdeteksi bersih" in hasil_live["deskripsi"]
-                    else "Sandal terdeteksi tertata rapi, simetris, dan sejajar."
-                )
-            else:
-                confidence = avg_prob_berantakan * 100.0
-                color_name = "danger"
-                color_bgr = (68, 68, 239)
-                deskripsi = "Sandal terdeteksi berantakan, posisinya menyilang atau tidak sejajar."
+            smoothed, last_label, color_bgr = apply_temporal_smoothing(
+                hasil_live, prob_window, last_label
+            )
 
             with overlay_lock:
                 latest_overlay = {
-                    "prediksi": pred_label,
-                    "confidence": round(confidence, 1),
-                    "prob_rapi": round(avg_prob_rapi * 100, 1),
-                    "prob_berantakan": round(avg_prob_berantakan * 100, 1),
+                    "prediksi": smoothed["prediksi"],
+                    "confidence": smoothed["confidence"],
+                    "prob_rapi": smoothed["prob_rapi"],
+                    "prob_berantakan": smoothed["prob_berantakan"],
                     "color_bgr": color_bgr,
                 }
 
-            current_status = {
-                "prediksi": pred_label,
-                "confidence": round(confidence, 1),
-                "prob_rapi": round(avg_prob_rapi * 100, 1),
-                "prob_berantakan": round(avg_prob_berantakan * 100, 1),
-                "threshold_used": hasil_live["threshold_used"],
-                "model_name": MODEL_NAME,
-                "color": color_name,
-                "deskripsi": deskripsi,
-            }
+            current_status = smoothed
         except Exception as e:
             print("Inference error:", e)
 
@@ -538,6 +548,137 @@ def detect_ip_cam():
         "subnet_prefix": subnet_prefix or "",
         "example_url": example_url,
     })
+
+
+ESP32_DEFAULT_URL = "http://192.168.4.1"
+ESP32_UDP_PORT = 4210
+ESP32_DISCOVER_MSG = b"SHOESENSE_DISCOVER"
+
+
+def normalize_esp32_url(raw_url):
+    """Menormalisasi alamat URL ESP32-CAM tanpa trailing slash."""
+    url = (raw_url or "").strip()
+    if not url:
+        return ESP32_DEFAULT_URL
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    return url.rstrip("/")
+
+
+def probe_esp32_status(base_url, timeout=1.2):
+    """Mengecek kesiapan ESP32-CAM melalui endpoint GET /status."""
+    try:
+        req = urllib.request.Request(
+            f"{base_url}/status", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                payload = resp.read().decode("utf-8", errors="ignore")
+                try:
+                    info = json.loads(payload)
+                except Exception:
+                    info = {"raw": payload}
+                return True, info
+    except Exception:
+        pass
+    return False, None
+
+
+def discover_esp32_camera(udp_port=ESP32_UDP_PORT, candidate_urls=None):
+    """Mencari ESP32-CAM via UDP Broadcast port 4210 (SHOESENSE_DISCOVER) dan fallback URL standar."""
+    # 1. Coba UDP Broadcast port 4210 (cocok saat satu Wi-Fi kelas)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.settimeout(1.2)
+            sock.sendto(ESP32_DISCOVER_MSG, ("<broadcast>", udp_port))
+            data, addr = sock.recvfrom(1024)
+            text = data.decode("utf-8", errors="ignore").strip()
+            info = {}
+            try:
+                info = json.loads(text)
+            except Exception:
+                info = {"raw": text}
+
+            ip_found = info.get("ip") or addr[0]
+            if ip_found:
+                found_url = normalize_esp32_url(str(ip_found))
+                return True, found_url, info, "udp_broadcast"
+    except Exception:
+        pass
+
+    # 2. Fallback ke Hotspot AP & mDNS hostname resmi ESP32-CAM
+    targets = candidate_urls or [ESP32_DEFAULT_URL, "http://shoesense-cam.local"]
+    for url in targets:
+        norm = normalize_esp32_url(url)
+        ok, info = probe_esp32_status(norm, timeout=1.2)
+        if ok:
+            return True, norm, info, "http_status"
+
+    return False, "", None, "not_found"
+
+
+@app.route("/detect_esp32", methods=["GET"])
+def detect_esp32():
+    """Endpoint Cari Otomatis ESP32-CAM (UDP port 4210 + 192.168.4.1 + shoesense-cam.local)."""
+    found, esp32_url, info, method = discover_esp32_camera()
+    return jsonify({
+        "success": True,
+        "found": found,
+        "esp32_url": esp32_url or ESP32_DEFAULT_URL,
+        "info": info or {},
+        "method": method,
+    })
+
+
+@app.route("/predict_esp32", methods=["POST"])
+def predict_esp32():
+    """Menarik JPEG dari {ESP32_URL}/capture lewat backend Python, memprediksi, lalu mengontrol LED ESP32."""
+    global current_status
+    data = request.get_json(silent=True) or {}
+    base_url = normalize_esp32_url(data.get("esp32_url"))
+
+    try:
+        req = urllib.request.Request(
+            f"{base_url}/capture", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            img_bytes = resp.read()
+    except Exception as e:
+        return jsonify({
+            "success": False,
+            "error": f"Gagal mengambil foto dari {base_url}/capture ({e}). Pastikan laptop terhubung ke Wi-Fi ShoeSense-CAM atau Wi-Fi kelas yang sama."
+        }), 502
+
+    np_arr = np.frombuffer(img_bytes, np.uint8)
+    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({
+            "success": False,
+            "error": "Respon dari ESP32-CAM bukan file JPEG yang valid."
+        }), 502
+
+    hasil = proses_prediksi(frame)
+    current_status = {**hasil, "has_live_feed": True}
+
+    # Kirim sinyal LED indikator ESP32: ON jika BERANTAKAN, OFF jika RAPI
+    led_state = "on" if hasil["prediksi"] == "BERANTAKAN" else "off"
+    led_synced = False
+    try:
+        led_req = urllib.request.Request(
+            f"{base_url}/led?state={led_state}", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(led_req, timeout=2) as led_resp:
+            led_synced = (led_resp.status == 200)
+    except Exception:
+        led_synced = False
+
+    img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+    hasil["image_data"] = f"data:image/jpeg;base64,{img_b64}"
+    hasil["esp32_url"] = base_url
+    hasil["led_state"] = led_state
+    hasil["led_synced"] = led_synced
+    return jsonify(hasil)
 
 @app.route("/start_camera", methods=["POST"])
 def start_camera():
@@ -641,12 +782,24 @@ def phone_stream():
     """Endpoint MJPEG untuk monitor laptop melihat POV kamera HP."""
     return Response(generate_phone_stream(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
+browser_prob_window = deque(maxlen=4)
+browser_last_label = None
+browser_smooth_lock = threading.Lock()
+
+
 @app.route("/predict_frame", methods=["POST"])
 def predict_frame():
-    """Menerima frame kamera langsung dari browser HP via JavaScript base64."""
-    global current_status, shared_phone_frame, last_phone_update_time
+    """Menerima frame kamera langsung dari browser (laptop/HP) via JavaScript base64."""
+    global current_status, shared_phone_frame, last_phone_update_time, browser_last_label
     try:
         data = request.get_json(silent=True) or {}
+        if data.get("reset"):
+            with browser_smooth_lock:
+                browser_prob_window.clear()
+                browser_last_label = None
+            if not data.get("image"):
+                return jsonify({"success": True, "reset": True})
+
         image_data = data.get("image")
         if not image_data:
             return jsonify({"success": False, "error": "Tidak ada data frame!"}), 400
@@ -661,35 +814,26 @@ def predict_frame():
         if frame is None:
             return jsonify({"success": False, "error": "Gagal membaca frame kamera."}), 400
 
-        # Ambil area tengah (RoI 75%) untuk fokus ke objek sandal
+        # Ambil area tengah (RoI 70%) konsisten dengan pipeline stream server
         h, w, _ = frame.shape
-        box_w, box_h = int(w * 0.75), int(h * 0.75)
+        box_w, box_h = int(w * 0.70), int(h * 0.70)
         x1 = int((w - box_w) / 2)
         y1 = int((h - box_h) / 2)
         roi = frame[y1:y1 + box_h, x1:x1 + box_w]
 
-        hasil = proses_prediksi(roi, max_dim=960)
+        hasil_live = proses_prediksi(roi)
+        with browser_smooth_lock:
+            hasil, browser_last_label, color_bgr = apply_temporal_smoothing(
+                hasil_live, browser_prob_window, browser_last_label
+            )
 
-        # Update status global untuk disinkronkan ke monitor laptop
-        current_status = {
-            "prediksi": hasil["prediksi"],
-            "confidence": hasil["confidence"],
-            "prob_rapi": hasil["prob_rapi"],
-            "prob_berantakan": hasil["prob_berantakan"],
-            "threshold_used": hasil["threshold_used"],
-            "model_name": MODEL_NAME,
-            "color": hasil["color"],
-            "deskripsi": hasil["deskripsi"],
-            "has_live_feed": True
-        }
+        current_status = {**hasil, "has_live_feed": True}
 
-        # Buat frame teranotasi (POV HP + Bounding Box + HUD Status) untuk streaming ke laptop
+        # Buat frame teranotasi untuk sinkronisasi opsional via /phone_stream
         annotated = frame.copy()
-        color_bgr = (34, 197, 94) if hasil["color"] == "success" else (38, 38, 220)
         cv2.rectangle(annotated, (x1, y1), (x1 + box_w, y1 + box_h), color_bgr, 3)
 
-        # Label HUD di atas kotak deteksi
-        badge_text = f"POV HP: {hasil['prediksi']} ({hasil['confidence']}%)"
+        badge_text = f"KAMERA: {hasil['prediksi']} ({hasil['confidence']}%)"
         cv2.rectangle(annotated, (x1, max(0, y1 - 28)), (x1 + 260, y1), color_bgr, -1)
         cv2.putText(annotated, badge_text, (x1 + 6, max(18, y1 - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 2, cv2.LINE_AA)
