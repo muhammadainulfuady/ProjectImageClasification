@@ -307,8 +307,8 @@
           <div id="sectionUpload" class="view-section" style="display: none">
             <h2>Unggah Citra Sandal</h2>
             <p class="card-desc">
-              Pilih foto dari galeri atau ambil foto langsung lewat kamera
-              perangkat untuk dianalisis.
+              Pilih foto dari penyimpanan atau galeri untuk dianalisis oleh
+              model.
             </p>
 
             <div
@@ -332,32 +332,7 @@
                 </svg>
                 <span>Pilih dari Galeri</span>
               </button>
-              <!-- Tombol Ambil Foto Kamera Langsung (aman via HTTP maupun HTTPS) -->
-              <button type="button" class="action-btn" id="btnTakePhoto">
-                <svg
-                  class="btn-svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path
-                    d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"
-                  />
-                  <circle cx="12" cy="13" r="4" />
-                </svg>
-                <span>Ambil Foto Kamera</span>
-              </button>
               <input type="file" id="fileInput" accept="image/*" hidden />
-              <input
-                type="file"
-                id="cameraCaptureInput"
-                accept="image/*"
-                capture="environment"
-                hidden
-              />
             </div>
 
             <div class="drop-zone" id="dropZone">
@@ -761,7 +736,7 @@
       async function startBrowserCamera() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           const httpHint = !window.isSecureContext
-            ? '\n\nPenyebab umum: server diakses lewat HTTP biasa (bukan HTTPS/localhost), sehingga browser memblokir kamera live.\nSolusi: aktifkan HTTPS di server lab, atau gunakan tab "Unggah Foto Manual" -> tombol "Ambil Foto Kamera".'
+            ? '\n\nPenyebab umum: server diakses lewat HTTP biasa (bukan HTTPS/localhost), sehingga browser memblokir kamera live.\nSolusi: aktifkan HTTPS di server lab, atau gunakan tab "Unggah Foto / Galeri".'
             : "";
           alert(
             "Browser ini tidak mendukung akses kamera live secara langsung." +
@@ -1060,9 +1035,7 @@
 
       // --- MANUAL UPLOAD LOGIC ---
       const btnBrowseFile = document.getElementById("btnBrowseFile");
-      const btnTakePhoto = document.getElementById("btnTakePhoto");
       const fileInput = document.getElementById("fileInput");
-      const cameraCaptureInput = document.getElementById("cameraCaptureInput");
       const dropZone = document.getElementById("dropZone");
       const dropContent = document.getElementById("dropContent");
       const imagePreview = document.getElementById("imagePreview");
@@ -1074,15 +1047,11 @@
       let manualFile = null;
 
       btnBrowseFile.addEventListener("click", () => fileInput.click());
-      btnTakePhoto.addEventListener("click", () => cameraCaptureInput.click());
       dropZone.addEventListener("click", () => {
         if (!manualFile) fileInput.click();
       });
 
       fileInput.addEventListener("change", (e) => {
-        if (e.target.files.length > 0) handleManualFile(e.target.files[0]);
-      });
-      cameraCaptureInput.addEventListener("change", (e) => {
         if (e.target.files.length > 0) handleManualFile(e.target.files[0]);
       });
 
@@ -1107,7 +1076,6 @@
         e.stopPropagation();
         manualFile = null;
         fileInput.value = "";
-        cameraCaptureInput.value = "";
         imagePreview.src = "";
         imagePreview.style.display = "none";
         dropContent.style.display = "block";
