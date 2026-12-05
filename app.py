@@ -25,16 +25,31 @@ MODEL_PATH = os.path.join("model", "model_sandal_ensemble.pkl")
 print("Memuat model Ensemble terpadu...")
 model = joblib.load(MODEL_PATH)
 fitur_cols = list(model.feature_names_in_)
+scaler_step = model.named_steps.get("scaler")
+ensemble_step = model.named_steps.get("ensemble")
 OPTIMAL_THRESHOLD = float(getattr(model, "optimal_threshold_", 0.50))
 MODEL_NAME = getattr(model, "model_name_", "Soft Voting Ensemble")
 print(f"Model '{MODEL_NAME}' berhasil dimuat (Threshold: {OPTIMAL_THRESHOLD})")
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "bmp"}
 
-# Global Camera Stream State
+# Global Camera Stream State (Async Zero-Lag Pipeline)
 camera = None
 camera_lock = threading.Lock()
 camera_active = False
+
+latest_frame = None
+latest_frame_seq = 0
+frame_cond = threading.Condition()
+
+latest_overlay = {
+    "prediksi": "MEMPROSES...",
+    "confidence": 0.0,
+    "prob_rapi": 0.0,
+    "prob_berantakan": 0.0,
+    "color_bgr": (150, 150, 150),
+}
+overlay_lock = threading.Lock()
 
 # Shared POV stream from Phone (Sender) to Laptop (Monitor)
 shared_phone_frame = None
@@ -209,20 +224,20 @@ EMPTY_FLOOR_THRESHOLD = 0.020  # Rasio objek < 2.0% dianggap hanya lantai kosong
 
 
 def hitung_rasio_objek_lantai(img):
-    """Mendeteksi apakah citra hanya berisi lantai kosong (mengabaikan bayangan halus & garis nat keramik)."""
+    """Mendeteksi apakah citra hanya berisi lantai kosong secara cepat (~8 ms, mengabaikan bayangan halus & garis nat)."""
     h, w = img.shape[:2]
-    scale = 512.0 / max(h, w)
-    im = cv2.resize(img, (max(64, int(w * scale)), max(64, int(h * scale))), interpolation=cv2.INTER_AREA)
+    scale = 160.0 / max(h, w)
+    im = cv2.resize(img, (max(32, int(w * scale)), max(32, int(h * scale))), interpolation=cv2.INTER_AREA)
 
     lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32)
-    bg = cv2.GaussianBlur(lab, (0, 0), sigmaX=35, sigmaY=35)
+    bg = cv2.GaussianBlur(lab, (0, 0), sigmaX=11, sigmaY=11)
     diff = np.sqrt(
         (lab[:, :, 0] - bg[:, :, 0]) ** 2
         + 1.8 * (lab[:, :, 1] - bg[:, :, 1]) ** 2
         + 1.8 * (lab[:, :, 2] - bg[:, :, 2]) ** 2
     )
     mask = (diff > 24.0).astype(np.uint8) * 255
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     clean_blobs = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     return float(np.sum(clean_blobs > 0) / clean_blobs.size)
 
@@ -320,9 +335,13 @@ def proses_prediksi(img, max_dim=None):
         }
 
     fitur_dict = ekstrak_fitur_citra(img)
-    df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
-
-    prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
+    if scaler_step is not None and ensemble_step is not None:
+        feat_arr = np.array([[fitur_dict[c] for c in fitur_cols]], dtype=np.float64)
+        X_scaled = (feat_arr - scaler_step.mean_) / scaler_step.scale_
+        prob_rapi = float(ensemble_step.predict_proba(X_scaled)[0, 1])
+    else:
+        df_fitur = pd.DataFrame([fitur_dict])[fitur_cols]
+        prob_rapi = float(model.predict_proba(df_fitur)[0, 1])
     prob_berantakan = 1.0 - prob_rapi
 
     if prob_rapi >= OPTIMAL_THRESHOLD:
@@ -348,81 +367,125 @@ def proses_prediksi(img, max_dim=None):
         "deskripsi": deskripsi
     }
 
-def generate_frames():
-    """Generator streaming video kontinu dari kamera (Webcam / HP via Iriun/DroidCam)."""
-    global camera, current_status, camera_active
-    last_infer_time = 0
-    infer_interval = 0.20  # Prediksi setiap 200ms (5 FPS AI update, 30 FPS video)
-
-    label_pred = "MEMPROSES..."
-    confidence = 0.0
-    prob_rapi = 0.0
-    prob_berantakan = 0.0
-    color_bgr = (150, 150, 150)
-    color_name = "secondary"
-    deskripsi = "Sedang menganalisis objek..."
-
+def _camera_reader_loop():
+    """Thread khusus membaca frame kamera tanpa henti agar buffer tidak menumpuk (Zero-Lag)."""
+    global camera, camera_active, latest_frame, latest_frame_seq
     while camera_active:
         with camera_lock:
-            if camera is None or not camera.isOpened():
-                break
             cap = camera
+        if cap is None or not cap.isOpened():
+            break
 
         success, frame = cap.read()
-
-        if not success:
-            time.sleep(0.05)
+        if not success or frame is None:
+            time.sleep(0.02)
             continue
 
-        h, w, _ = frame.shape
-        # Kotak RoI tengah (fokus ke area sandal)
+        # Perkecil resolusi display bila kamera mengirim >720px lebar agar streaming ringan & cepat
+        h, w = frame.shape[:2]
+        if w > 720:
+            scale = 720.0 / w
+            frame = cv2.resize(frame, (720, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+
+        with frame_cond:
+            latest_frame = frame
+            latest_frame_seq += 1
+            frame_cond.notify_all()
+
+
+def _inference_worker_loop():
+    """Thread terpisah untuk inferensi AI secara asinkron tanpa memblokir kelancaran FPS video."""
+    global camera_active, current_status, latest_overlay
+    infer_interval = 0.25
+    last_seq_seen = -1
+
+    while camera_active:
+        t_start = time.time()
+        with frame_cond:
+            if latest_frame is None or latest_frame_seq == last_seq_seen:
+                frame_cond.wait(timeout=0.1)
+                continue
+            frame_copy = latest_frame.copy()
+            last_seq_seen = latest_frame_seq
+
+        h, w = frame_copy.shape[:2]
+        box_w, box_h = int(w * 0.70), int(h * 0.70)
+        x1 = int((w - box_w) / 2)
+        y1 = int((h - box_h) / 2)
+        roi = frame_copy[y1:y1 + box_h, x1:x1 + box_w]
+
+        try:
+            hasil_live = proses_prediksi(roi)
+            color_name = hasil_live["color"]
+            color_bgr = (34, 197, 94) if color_name == "success" else (68, 68, 239)
+
+            with overlay_lock:
+                latest_overlay = {
+                    "prediksi": hasil_live["prediksi"],
+                    "confidence": hasil_live["confidence"],
+                    "prob_rapi": hasil_live["prob_rapi"],
+                    "prob_berantakan": hasil_live["prob_berantakan"],
+                    "color_bgr": color_bgr,
+                }
+
+            current_status = {
+                "prediksi": hasil_live["prediksi"],
+                "confidence": hasil_live["confidence"],
+                "prob_rapi": hasil_live["prob_rapi"],
+                "prob_berantakan": hasil_live["prob_berantakan"],
+                "threshold_used": hasil_live["threshold_used"],
+                "model_name": MODEL_NAME,
+                "color": color_name,
+                "deskripsi": hasil_live["deskripsi"],
+            }
+        except Exception as e:
+            print("Inference error:", e)
+
+        elapsed = time.time() - t_start
+        if elapsed < infer_interval:
+            time.sleep(infer_interval - elapsed)
+
+
+def generate_frames():
+    """Generator streaming video MJPEG murni ~30 FPS tanpa jeda inferensi."""
+    global camera_active
+    last_sent_seq = -1
+
+    while camera_active:
+        with frame_cond:
+            if latest_frame is None or latest_frame_seq == last_sent_seq:
+                notified = frame_cond.wait(timeout=0.2)
+                if not camera_active:
+                    break
+                if not notified and (latest_frame is None or latest_frame_seq == last_sent_seq):
+                    continue
+            frame = latest_frame.copy()
+            last_sent_seq = latest_frame_seq
+
+        h, w = frame.shape[:2]
         box_w, box_h = int(w * 0.70), int(h * 0.70)
         x1 = int((w - box_w) / 2)
         y1 = int((h - box_h) / 2)
         x2 = x1 + box_w
         y2 = y1 + box_h
-        roi = frame[y1:y2, x1:x2]
 
-        now = time.time()
-        if now - last_infer_time >= infer_interval:
-            last_infer_time = now
-            try:
-                hasil_live = proses_prediksi(roi)
-                label_pred = hasil_live["prediksi"]
-                confidence = hasil_live["confidence"]
-                prob_rapi = hasil_live["prob_rapi"] / 100.0
-                prob_berantakan = hasil_live["prob_berantakan"] / 100.0
-                color_name = hasil_live["color"]
-                color_bgr = (34, 197, 94) if color_name == "success" else (239, 68, 68)
-                deskripsi = hasil_live["deskripsi"]
+        with overlay_lock:
+            ov = dict(latest_overlay)
 
-                current_status = {
-                    "prediksi": label_pred,
-                    "confidence": confidence,
-                    "prob_rapi": hasil_live["prob_rapi"],
-                    "prob_berantakan": hasil_live["prob_berantakan"],
-                    "threshold_used": hasil_live["threshold_used"],
-                    "model_name": MODEL_NAME,
-                    "color": color_name,
-                    "deskripsi": deskripsi
-                }
-            except Exception as e:
-                print("Inference error:", e)
-
-        # Gambar Kotak RoI di frame
+        color_bgr = ov["color_bgr"]
         cv2.rectangle(frame, (x1, y1), (x2, y2), color_bgr, 2)
-        # Gambar Banner HUD Status di atas video
-        cv2.rectangle(frame, (0, 0), (w, 50), (15, 23, 42), -1)
-        text_status = f"{label_pred} ({confidence:.1f}%)"
-        cv2.putText(frame, text_status, (15, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color_bgr, 2)
+        cv2.rectangle(frame, (0, 0), (w, 46), (15, 23, 42), -1)
+        text_status = f"{ov['prediksi']} ({ov['confidence']:.1f}%)"
+        cv2.putText(frame, text_status, (14, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color_bgr, 2)
 
-        text_prob = f"Rapi: {prob_rapi*100:.1f}% | Berantakan: {prob_berantakan*100:.1f}%"
-        cv2.putText(frame, text_prob, (w - 350, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (220, 220, 220), 1)
+        text_prob = f"Rapi: {ov['prob_rapi']:.1f}% | Berantakan: {ov['prob_berantakan']:.1f}%"
+        cv2.putText(frame, text_prob, (max(14, w - 320), 29), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (220, 220, 220), 1)
 
-        ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-        frame_bytes = buffer.tobytes()
+        ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 72])
+        if not ret:
+            continue
         yield (b'--frame\r\n'
-               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+               b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
 
 @app.route("/", methods=["GET"])
 def index():
@@ -451,7 +514,7 @@ def detect_ip_cam():
 @app.route("/start_camera", methods=["POST"])
 def start_camera():
     """Mengaktifkan kamera (Webcam Laptop atau Kamera HP via URL IP Webcam)."""
-    global camera, camera_active
+    global camera, camera_active, latest_frame, latest_frame_seq
     data = request.get_json(silent=True) or {}
     source = data.get("source", "0")
 
@@ -481,10 +544,21 @@ def start_camera():
             camera = cv2.VideoCapture(url)
 
         if camera is not None and camera.isOpened():
+            camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             # Tes baca 1 frame untuk memastikan stream valid
-            success, _ = camera.read()
-            if success:
+            success, first_frame = camera.read()
+            if success and first_frame is not None:
+                h0, w0 = first_frame.shape[:2]
+                if w0 > 720:
+                    sc = 720.0 / w0
+                    first_frame = cv2.resize(first_frame, (720, max(1, int(h0 * sc))), interpolation=cv2.INTER_AREA)
+                with frame_cond:
+                    latest_frame = first_frame
+                    latest_frame_seq += 1
+                    frame_cond.notify_all()
                 camera_active = True
+                threading.Thread(target=_camera_reader_loop, daemon=True).start()
+                threading.Thread(target=_inference_worker_loop, daemon=True).start()
                 return jsonify({"success": True, "message": "Kamera berhasil diaktifkan!"})
 
         # Jika gagal
@@ -500,12 +574,15 @@ def start_camera():
 @app.route("/stop_camera", methods=["POST"])
 def stop_camera():
     """Menghentikan kamera."""
-    global camera, camera_active
+    global camera, camera_active, latest_frame
     with camera_lock:
         camera_active = False
         if camera is not None:
             camera.release()
             camera = None
+    with frame_cond:
+        latest_frame = None
+        frame_cond.notify_all()
     return jsonify({"success": True, "message": "Kamera dinonaktifkan."})
 
 @app.route("/status", methods=["GET"])

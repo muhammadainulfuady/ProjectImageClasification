@@ -33,7 +33,6 @@ image-detection/
 ├── templates/
 │   └── index.html                   # Halaman utama aplikasi web (Live Stream & Upload)
 ├── app.py                           # Server Flask untuk deteksi realtime & unggah foto
-├── realtime_cv2.py                  # Aplikasi kamera desktop berbasis OpenCV
 └── README.md                        # Dokumentasi proyek
 ```
 
@@ -56,10 +55,5 @@ image-detection/
    ```
    Buka `http://127.0.0.1:5000` pada browser.
 
-2. **Aplikasi Kamera Desktop (OpenCV)**:
-   ```bash
-   python realtime_cv2.py
-   ```
-
-3. **Eksperimen & Dokumentasi CRISP-DM**:
+2. **Eksperimen & Dokumentasi CRISP-DM**:
    Buka file `code/main.ipynb` menggunakan VS Code atau Jupyter Notebook.
