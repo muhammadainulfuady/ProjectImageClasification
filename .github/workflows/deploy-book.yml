@@ -30,11 +30,12 @@ jobs:
       - name: Install Jupyter Book
         run: |
           pip install --upgrade pip
-          pip install jupyter-book
+          pip install "jupyter-book>=1.0.0,<2.0"
 
       - name: Build static web with Jupyter Book
         run: |
           jupyter-book build .
+          ls -la _build/html
 
       - name: Upload artifact for GitHub Pages
         uses: actions/upload-pages-artifact@v3
