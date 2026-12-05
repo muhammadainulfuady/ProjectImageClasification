@@ -1,0 +1,14 @@
+services:
+  sandal-classifier:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sandal-neatness-detector:latest
+    container_name: sandal_detector_app
+    restart: unless-stopped
+    ports:
+      - "8032:8032"
+    environment:
+      - PORT=8032
+      - PYTHONUNBUFFERED=1
+      - MPLCONFIGDIR=/tmp/matplotlib

@@ -588,7 +588,11 @@ def start_camera():
 
         cam_idx = int(source) if source.isdigit() else 0
         print(f"Mencoba membuka webcam server lokal (index={cam_idx})...")
-        camera = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
+        camera = (
+            cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
+            if os.name == "nt"
+            else cv2.VideoCapture(cam_idx)
+        )
 
         if camera is not None and camera.isOpened():
             camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -798,10 +802,11 @@ def predict():
     return jsonify(hasil)
 
 if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
     active_ip = get_local_wifi_ip()
     print("===============================================================")
-    print("Server Flask Aktif (HTTP):")
-    print("  - Akses Laptop : http://127.0.0.1:5000")
-    print(f"  - Akses HP     : http://{active_ip}:5000")
+    print(f"Server Flask Aktif (Port {port}):")
+    print(f"  - Akses Lokal   : http://127.0.0.1:{port}")
+    print(f"  - Akses Jaringan: http://{active_ip}:{port}")
     print("===============================================================")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
