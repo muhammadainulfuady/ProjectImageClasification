@@ -1,10 +1,4 @@
-# Daftar Isi Jupyter Book (Table of Contents)
-# Dokumentasi: https://jupyterbook.org/customize/toc.html
-
+# Table of contents
+# Jadikan notebook utama CRISP-DM langsung sebagai halaman utama web statis
 format: jb-book
-root: README
-chapters:
-  - file: code/main
-    title: "Pipeline CRISP-DM & Ensemble Learning"
-  - file: panduan_web
-    title: "Panduan Aplikasi Web Realtime"
+root: code/main
