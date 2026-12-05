@@ -4,6 +4,7 @@ import subprocess
 import ipaddress
 import socket
 import urllib.request
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import cv2
 import joblib
@@ -394,10 +395,12 @@ def _camera_reader_loop():
 
 
 def _inference_worker_loop():
-    """Thread terpisah untuk inferensi AI secara asinkron tanpa memblokir kelancaran FPS video."""
+    """Thread terpisah untuk inferensi AI asinkron dengan peredam antar-frame (Temporal Smoothing 4 frame)."""
     global camera_active, current_status, latest_overlay
     infer_interval = 0.25
     last_seq_seen = -1
+    prob_window = deque(maxlen=4)
+    last_label = None
 
     while camera_active:
         t_start = time.time()
@@ -416,27 +419,52 @@ def _inference_worker_loop():
 
         try:
             hasil_live = proses_prediksi(roi)
-            color_name = hasil_live["color"]
-            color_bgr = (34, 197, 94) if color_name == "success" else (68, 68, 239)
+            prob_window.append(hasil_live["prob_rapi"] / 100.0)
+            avg_prob_rapi = float(np.mean(prob_window))
+            avg_prob_berantakan = 1.0 - avg_prob_rapi
+
+            # Hysteresis tipis (+/- 2%) agar label tidak kedip-kedip di ambang batas
+            if last_label == "RAPI":
+                pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD - 0.02) else "BERANTAKAN"
+            elif last_label == "BERANTAKAN":
+                pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD + 0.02) else "BERANTAKAN"
+            else:
+                pred_label = "RAPI" if avg_prob_rapi >= OPTIMAL_THRESHOLD else "BERANTAKAN"
+            last_label = pred_label
+
+            if pred_label == "RAPI":
+                confidence = avg_prob_rapi * 100.0
+                color_name = "success"
+                color_bgr = (34, 197, 94)
+                deskripsi = (
+                    hasil_live["deskripsi"]
+                    if "Lantai terdeteksi bersih" in hasil_live["deskripsi"]
+                    else "Sandal terdeteksi tertata rapi, simetris, dan sejajar."
+                )
+            else:
+                confidence = avg_prob_berantakan * 100.0
+                color_name = "danger"
+                color_bgr = (68, 68, 239)
+                deskripsi = "Sandal terdeteksi berantakan, posisinya menyilang atau tidak sejajar."
 
             with overlay_lock:
                 latest_overlay = {
-                    "prediksi": hasil_live["prediksi"],
-                    "confidence": hasil_live["confidence"],
-                    "prob_rapi": hasil_live["prob_rapi"],
-                    "prob_berantakan": hasil_live["prob_berantakan"],
+                    "prediksi": pred_label,
+                    "confidence": round(confidence, 1),
+                    "prob_rapi": round(avg_prob_rapi * 100, 1),
+                    "prob_berantakan": round(avg_prob_berantakan * 100, 1),
                     "color_bgr": color_bgr,
                 }
 
             current_status = {
-                "prediksi": hasil_live["prediksi"],
-                "confidence": hasil_live["confidence"],
-                "prob_rapi": hasil_live["prob_rapi"],
-                "prob_berantakan": hasil_live["prob_berantakan"],
+                "prediksi": pred_label,
+                "confidence": round(confidence, 1),
+                "prob_rapi": round(avg_prob_rapi * 100, 1),
+                "prob_berantakan": round(avg_prob_berantakan * 100, 1),
                 "threshold_used": hasil_live["threshold_used"],
                 "model_name": MODEL_NAME,
                 "color": color_name,
-                "deskripsi": hasil_live["deskripsi"],
+                "deskripsi": deskripsi,
             }
         except Exception as e:
             print("Inference error:", e)
