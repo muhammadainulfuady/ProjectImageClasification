@@ -33,6 +33,10 @@ image-detection/
 ├── templates/
 │   └── index.html                   # Halaman utama aplikasi web (Live Stream & Upload)
 ├── app.py                           # Server Flask untuk deteksi realtime & unggah foto
+├── panduan_web.md                   # Panduan aplikasi web untuk dokumentasi Jupyter Book
+├── requirements.txt                 # Daftar dependensi library Python proyek
+├── _config.yml                      # Konfigurasi Jupyter Book (GitHub Pages)
+├── _toc.yml                         # Daftar isi Jupyter Book
 └── README.md                        # Dokumentasi proyek
 ```
 
@@ -49,11 +53,21 @@ image-detection/
 
 ## Cara Menjalankan
 
-1. **Aplikasi Web (Streaming Kamera HP / Webcam & Upload Foto)**:
+1. **Instalasi Dependensi**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+2. **Aplikasi Web (Streaming Kamera HP / Webcam & Upload Foto)**:
    ```bash
    python app.py
    ```
    Buka `http://127.0.0.1:5000` pada browser.
 
-2. **Eksperimen & Dokumentasi CRISP-DM**:
+3. **Eksperimen & Dokumentasi CRISP-DM**:
    Buka file `code/main.ipynb` menggunakan VS Code atau Jupyter Notebook.
+
+4. **Build Web Statis (Jupyter Book)**:
+   ```bash
+   jb build .
+   ```

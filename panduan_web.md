@@ -18,7 +18,10 @@ Selain analisis *offline* di dalam notebook [Pipeline CRISP-DM](code/main.ipynb)
 
 ## Cara Menjalankan di Lokal
 
-1. Pastikan seluruh pustaka Python terpasang (`flask`, `opencv-python`, `scikit-image`, `scikit-learn`, `xgboost`, `pandas`, `numpy`, `joblib`).
+1. Pasang seluruh pustaka Python melalui `requirements.txt`:
+   ```bash
+   pip install -r requirements.txt
+   ```
 2. Jalankan server Flask dari folder utama proyek:
    ```bash
    python app.py
