@@ -1,0 +1,45 @@
+# Konfigurasi Jupyter Book — Proyek Sains Data (PSD)
+# Dokumentasi: https://jupyterbook.org/customize/config.html
+
+title: "Klasifikasi Kerapian Sandal — PSD 2026"
+author: "Muhammad Ainul Fuady, Irwan Dwi Mukhlisin, A. Fikri Mutawakkil"
+copyright: "2026"
+
+# Gunakan output & grafik yang sudah tersimpan di notebook
+# (karena folder dataset 'data/' tidak diunggah ke GitHub)
+execute:
+  execute_notebooks: "off"
+
+# Bangun hanya halaman yang terdaftar di _toc.yml agar cepat & bersih
+only_build_toc_files: true
+
+exclude_patterns:
+  - _build
+  - data
+  - Data
+  - model
+  - static
+  - templates
+  - hasil_ekstraksi
+  - __pycache__
+  - .github
+  - "*.mp4"
+  - Thumbs.db
+  - .DS_Store
+
+# Aktifkan ekstensi matematika ($...$) pada MyST Markdown
+parse:
+  myst_enable_extensions:
+    - dollarmath
+    - amsmath
+    - colon_fence
+
+# Hubungkan ke repository GitHub proyek ini
+repository:
+  url: https://github.com/muhammadainulfuady/ProjectImageClasification
+  branch: main
+
+html:
+  use_issues_button: true
+  use_repository_button: true
+  home_page_in_navbar: true
