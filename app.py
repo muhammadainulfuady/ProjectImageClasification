@@ -1,12 +1,8 @@
 import json
 import os
-import re
-import subprocess
-import ipaddress
 import socket
 import urllib.request
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import cv2
 import joblib
 import time
@@ -95,132 +91,6 @@ def get_local_wifi_ip():
         pass
     return "127.0.0.1"
 
-
-def get_active_network_info():
-    """Mendapatkan IP lokal dan subnet jaringan aktif (mendukung /24 maupun jaringan lebar seperti /21 kampus)."""
-    local_ip = get_local_wifi_ip()
-    if local_ip == "127.0.0.1":
-        return local_ip, None
-
-    try:
-        out = subprocess.check_output(["ipconfig"], text=True, encoding="oem", errors="ignore", timeout=2)
-        blocks = re.split(r"\r?\n(?=\S)", out)
-        for block in blocks:
-            if local_ip in block:
-                m_mask = re.search(r"Subnet Mask[.\s]*:\s*([\d.]+)", block, re.IGNORECASE)
-                if m_mask:
-                    mask = m_mask.group(1).strip()
-                    net = ipaddress.IPv4Network(f"{local_ip}/{mask}", strict=False)
-                    return local_ip, net
-    except Exception:
-        pass
-
-    return local_ip, ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
-
-
-def get_arp_neighbors(local_ip):
-    """Mengambil daftar IP perangkat aktif yang sudah tercatat di tabel ARP Windows."""
-    arp_ips = []
-    try:
-        out = subprocess.check_output(["arp", "-a"], text=True, encoding="oem", errors="ignore", timeout=2)
-        for ip_match in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", out):
-            if (
-                ip_match != local_ip
-                and not ip_match.startswith(("127.", "224.", "239.", "255."))
-                and not ip_match.endswith(".255")
-                and ip_match not in arp_ips
-            ):
-                arp_ips.append(ip_match)
-    except Exception:
-        pass
-    return arp_ips
-
-
-def _probe_ip_cam_candidate(ip_Port):
-    """Mengecek apakah (ip, port) adalah server aplikasi IP Webcam (8080) atau DroidCam (4747)."""
-    ip, port = ip_Port
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.22)
-            if sock.connect_ex((ip, port)) != 0:
-                return None
-    except Exception:
-        return None
-
-    check_paths = ["/shot.jpg", "/status.json", "/video"] if port == 8080 else ["/video", "/mjpegfeed"]
-    for path in check_paths:
-        url_test = f"http://{ip}:{port}{path}"
-        try:
-            req = urllib.request.Request(url_test, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=0.7) as resp:
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if resp.status == 200 and any(k in ctype for k in ["image", "json", "multipart", "octet-stream"]):
-                    return f"http://{ip}:{port}"
-        except Exception:
-            continue
-    return None
-
-
-def discover_phone_ip_camera(requester_ip=None):
-    """Memindai tabel ARP, Hotspot gateway, dan seluruh subnet aktif (termasuk /21-/24) secara cepat."""
-    local_ip, network = get_active_network_info()
-    parts = local_ip.split(".")
-    subnet_prefix = ".".join(parts[:3]) if len(parts) == 4 and local_ip != "127.0.0.1" else None
-
-    # Tahap 1: Cek perangkat prioritas (pengakses, gateway Hotspot HP, dan tabel ARP aktif) -> sangat cepat (<0.5s)
-    priority_ips = []
-    if requester_ip and not requester_ip.startswith("127.") and requester_ip != local_ip:
-        priority_ips.append(requester_ip)
-
-    for gw in ([f"{subnet_prefix}.1"] if subnet_prefix else []) + ["192.168.43.1", "192.168.137.1", "172.20.10.1"]:
-        if gw not in priority_ips and gw != local_ip:
-            priority_ips.append(gw)
-
-    for arp_ip in get_arp_neighbors(local_ip):
-        if arp_ip not in priority_ips:
-            priority_ips.append(arp_ip)
-
-    if priority_ips:
-        prio_tasks = [(ip, 8080) for ip in priority_ips] + [(ip, 4747) for ip in priority_ips]
-        with ThreadPoolExecutor(max_workers=min(64, len(prio_tasks))) as executor:
-            futures = [executor.submit(_probe_ip_cam_candidate, t) for t in prio_tasks]
-            for fut in as_completed(futures):
-                found_url = fut.result()
-                if found_url:
-                    executor.shutdown(wait=False, cancel_futures=True)
-                    return local_ip, subnet_prefix, found_url
-
-    # Tahap 2: Pindai subnet penuh (mendukung /24 rumah/hotspot hingga /21 Wi-Fi besar maks 2048 host)
-    if network is not None:
-        seen = set(priority_ips) | {local_ip}
-        # Prioritaskan blok /24 yang sama dulu, baru blok tetangga di dalam subnet yang sama
-        same_24 = [
-            f"{subnet_prefix}.{i}"
-            for i in range(1, 255)
-            if subnet_prefix and f"{subnet_prefix}.{i}" not in seen
-        ]
-        seen.update(same_24)
-
-        other_hosts = []
-        if network.num_addresses <= 2048:
-            other_hosts = [str(h) for h in network.hosts() if str(h) not in seen]
-
-        scan_ips = same_24 + other_hosts
-        # Port 8080 adalah default utama IP Webcam Android
-        tasks = [(ip, 8080) for ip in scan_ips]
-        if len(scan_ips) <= 256:
-            tasks += [(ip, 4747) for ip in scan_ips]
-
-        if tasks:
-            with ThreadPoolExecutor(max_workers=128) as executor:
-                futures = [executor.submit(_probe_ip_cam_candidate, t) for t in tasks]
-                for fut in as_completed(futures):
-                    found_url = fut.result()
-                    if found_url:
-                        executor.shutdown(wait=False, cancel_futures=True)
-                        return local_ip, subnet_prefix, found_url
-
-    return local_ip, subnet_prefix, None
 
 EMPTY_FLOOR_THRESHOLD = 0.020  # Rasio objek < 2.0% dianggap hanya lantai kosong -> RAPI
 
@@ -395,16 +265,42 @@ def _camera_reader_loop():
             frame_cond.notify_all()
 
 
+STILLNESS_DURATION_SEC = 5.0
+MOTION_DIFF_THRESHOLD = 4.2
+
+
+def update_motion_stillness(prev_gray, roi_bgr, still_since, now=None):
+    """Deteksi apakah kamera/objek diam (tidak bergerak) dan hitung durasi diamnya."""
+    if now is None:
+        now = time.time()
+    small = cv2.resize(roi_bgr, (120, 90), interpolation=cv2.INTER_AREA)
+    gray_blur = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
+    if prev_gray is None:
+        return gray_blur, now, 0.0, False
+
+    motion_score = float(np.mean(cv2.absdiff(prev_gray, gray_blur)))
+    if motion_score < MOTION_DIFF_THRESHOLD:
+        if still_since is None:
+            still_since = now
+        elapsed = now - still_since
+    else:
+        still_since = now
+        elapsed = 0.0
+
+    return gray_blur, still_since, round(elapsed, 1), (elapsed >= STILLNESS_DURATION_SEC)
+
+
 def apply_temporal_smoothing(hasil_live, prob_window, last_label):
-    """Terapkan moving average 4-frame + hysteresis +/-2% untuk meredam kedipan label."""
+    """Terapkan moving average 4-frame + hysteresis +/-1% untuk meredam kedipan label."""
     prob_window.append(hasil_live["prob_rapi"] / 100.0)
     avg_prob_rapi = float(np.mean(prob_window))
     avg_prob_berantakan = 1.0 - avg_prob_rapi
 
     if last_label == "RAPI":
-        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD - 0.02) else "BERANTAKAN"
+        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD - 0.01) else "BERANTAKAN"
     elif last_label == "BERANTAKAN":
-        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD + 0.02) else "BERANTAKAN"
+        pred_label = "RAPI" if avg_prob_rapi >= (OPTIMAL_THRESHOLD + 0.01) else "BERANTAKAN"
     else:
         pred_label = "RAPI" if avg_prob_rapi >= OPTIMAL_THRESHOLD else "BERANTAKAN"
 
@@ -438,12 +334,14 @@ def apply_temporal_smoothing(hasil_live, prob_window, last_label):
 
 
 def _inference_worker_loop():
-    """Thread terpisah untuk inferensi AI asinkron dengan peredam antar-frame (Temporal Smoothing 4 frame)."""
+    """Thread terpisah untuk inferensi AI asinkron dengan peredam antar-frame (Temporal Smoothing 4 frame) & deteksi diam 5 detik."""
     global camera_active, current_status, latest_overlay
     infer_interval = 0.25
     last_seq_seen = -1
     prob_window = deque(maxlen=4)
     last_label = None
+    prev_motion_gray = None
+    still_since = None
 
     while camera_active:
         t_start = time.time()
@@ -461,6 +359,9 @@ def _inference_worker_loop():
         roi = frame_copy[y1:y1 + box_h, x1:x1 + box_w]
 
         try:
+            prev_motion_gray, still_since, still_elapsed, auto_locked = update_motion_stillness(
+                prev_motion_gray, roi, still_since
+            )
             hasil_live = proses_prediksi(roi)
             smoothed, last_label, color_bgr = apply_temporal_smoothing(
                 hasil_live, prob_window, last_label
@@ -475,7 +376,12 @@ def _inference_worker_loop():
                     "color_bgr": color_bgr,
                 }
 
-            current_status = smoothed
+            current_status = {
+                **smoothed,
+                "still_elapsed": still_elapsed,
+                "still_target": STILLNESS_DURATION_SEC,
+                "auto_locked": auto_locked,
+            }
         except Exception as e:
             print("Inference error:", e)
 
@@ -533,21 +439,6 @@ def index():
 def video_feed():
     """Route streaming video MJPEG kontinu."""
     return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-
-@app.route("/detect_ip_cam", methods=["GET"])
-def detect_ip_cam():
-    """Endpoint deteksi otomatis alamat IP Kamera HP pada jaringan Wi-Fi / Hotspot aktif."""
-    local_ip, subnet_prefix, found_url = discover_phone_ip_camera(request.remote_addr)
-    example_url = f"http://{subnet_prefix}.xxx:8080" if subnet_prefix else "http://192.168.x.xxx:8080"
-    return jsonify({
-        "success": True,
-        "found": bool(found_url),
-        "camera_url": found_url or "",
-        "laptop_ip": local_ip,
-        "subnet_prefix": subnet_prefix or "",
-        "example_url": example_url,
-    })
 
 
 ESP32_DEFAULT_URL = "http://192.168.4.1"
@@ -682,35 +573,22 @@ def predict_esp32():
 
 @app.route("/start_camera", methods=["POST"])
 def start_camera():
-    """Mengaktifkan kamera (Webcam Laptop atau Kamera HP via URL IP Webcam)."""
+    """Mengaktifkan webcam lokal pada komputer/server."""
     global camera, camera_active, latest_frame, latest_frame_seq
     data = request.get_json(silent=True) or {}
-    source = data.get("source", "0")
+    source = str(data.get("source", "0")).strip()
 
     with camera_lock:
-        # Jika kamera sedang aktif, hentikan dulu sebelum ganti sumber
+        # Jika kamera sedang aktif, hentikan dulu sebelum memulai ulang
         if camera is not None:
             camera_active = False
             camera.release()
             camera = None
             time.sleep(0.3)
 
-        source_str = str(source).strip()
-        print(f"Mencoba membuka kamera dari sumber: '{source_str}'...")
-
-        if source_str.isdigit():
-            # Sumber adalah nomor perangkat fisik laptop
-            cam_idx = int(source_str)
-            camera = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
-        else:
-            # Sumber adalah URL IP Webcam dari HP
-            url = source_str
-            if not url.startswith("http://") and not url.startswith("https://"):
-                url = "http://" + url
-            if not url.endswith("/video") and not url.endswith("/mjpeg"):
-                url = url.rstrip("/") + "/video"
-            print(f"Menghubungkan ke stream URL HP: {url}")
-            camera = cv2.VideoCapture(url)
+        cam_idx = int(source) if source.isdigit() else 0
+        print(f"Mencoba membuka webcam server lokal (index={cam_idx})...")
+        camera = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
 
         if camera is not None and camera.isOpened():
             camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -737,13 +615,13 @@ def start_camera():
         camera_active = False
         return jsonify({
             "success": False,
-            "error": f"Tidak dapat membaca kamera dari '{source_str}'. Pastikan IP Webcam di HP sudah di-Start Server dan satu jaringan Wi-Fi."
+            "error": "Tidak dapat membaca webcam server lokal. Pastikan webcam tersedia dan tidak sedang dipakai aplikasi lain."
         }), 500
 
 @app.route("/stop_camera", methods=["POST"])
 def stop_camera():
     """Menghentikan kamera."""
-    global camera, camera_active, latest_frame
+    global camera, camera_active, latest_frame, current_status
     with camera_lock:
         camera_active = False
         if camera is not None:
@@ -752,7 +630,48 @@ def stop_camera():
     with frame_cond:
         latest_frame = None
         frame_cond.notify_all()
+    current_status["still_elapsed"] = 0.0
+    current_status["auto_locked"] = False
     return jsonify({"success": True, "message": "Kamera dinonaktifkan."})
+
+
+@app.route("/capture_snapshot", methods=["POST"])
+def capture_snapshot():
+    """Menangkap 1 frame terkini dari stream server (Kamera server lokal / IP Webcam) untuk dikunci."""
+    global latest_frame, current_status
+    data = request.get_json(silent=True) or {}
+    use_current_status = bool(data.get("use_current_status", False))
+
+    with frame_cond:
+        if latest_frame is None:
+            return jsonify({"success": False, "error": "Belum ada frame kamera yang siap ditangkap."}), 400
+        frame = latest_frame.copy()
+
+    h, w = frame.shape[:2]
+    box_w, box_h = int(w * 0.70), int(h * 0.70)
+    x1 = int((w - box_w) / 2)
+    y1 = int((h - box_h) / 2)
+    roi = frame[y1:y1 + box_h, x1:x1 + box_w]
+
+    if use_current_status and current_status.get("prediksi") in ("RAPI", "BERANTAKAN"):
+        hasil = dict(current_status)
+    else:
+        hasil = proses_prediksi(roi)
+        current_status = {**hasil}
+
+    annotated = frame.copy()
+    color_bgr = (34, 197, 94) if hasil.get("color") == "success" else (68, 68, 239)
+    cv2.rectangle(annotated, (x1, y1), (x1 + box_w, y1 + box_h), color_bgr, 3)
+    badge_text = f"TANGKAPAN: {hasil['prediksi']} ({hasil['confidence']}%)"
+    cv2.rectangle(annotated, (x1, max(0, y1 - 30)), (min(w, x1 + 310), y1), color_bgr, -1)
+    cv2.putText(annotated, badge_text, (x1 + 8, max(20, y1 - 9)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.54, (255, 255, 255), 2, cv2.LINE_AA)
+
+    _, buf = cv2.imencode('.jpg', annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+    img_b64 = base64.b64encode(buf.tobytes()).decode("utf-8")
+    hasil["success"] = True
+    hasil["image_data"] = f"data:image/jpeg;base64,{img_b64}"
+    return jsonify(hasil)
 
 @app.route("/status", methods=["GET"])
 def get_status():
@@ -784,19 +703,24 @@ def phone_stream():
 
 browser_prob_window = deque(maxlen=4)
 browser_last_label = None
+browser_prev_motion_gray = None
+browser_still_since = None
 browser_smooth_lock = threading.Lock()
 
 
 @app.route("/predict_frame", methods=["POST"])
 def predict_frame():
     """Menerima frame kamera langsung dari browser (laptop/HP) via JavaScript base64."""
-    global current_status, shared_phone_frame, last_phone_update_time, browser_last_label
+    global current_status, shared_phone_frame, last_phone_update_time
+    global browser_last_label, browser_prev_motion_gray, browser_still_since
     try:
         data = request.get_json(silent=True) or {}
         if data.get("reset"):
             with browser_smooth_lock:
                 browser_prob_window.clear()
                 browser_last_label = None
+                browser_prev_motion_gray = None
+                browser_still_since = None
             if not data.get("image"):
                 return jsonify({"success": True, "reset": True})
 
@@ -823,10 +747,16 @@ def predict_frame():
 
         hasil_live = proses_prediksi(roi)
         with browser_smooth_lock:
+            browser_prev_motion_gray, browser_still_since, still_elapsed, auto_locked = update_motion_stillness(
+                browser_prev_motion_gray, roi, browser_still_since
+            )
             hasil, browser_last_label, color_bgr = apply_temporal_smoothing(
                 hasil_live, browser_prob_window, browser_last_label
             )
 
+        hasil["still_elapsed"] = still_elapsed
+        hasil["still_target"] = STILLNESS_DURATION_SEC
+        hasil["auto_locked"] = auto_locked
         current_status = {**hasil, "has_live_feed": True}
 
         # Buat frame teranotasi untuk sinkronisasi opsional via /phone_stream

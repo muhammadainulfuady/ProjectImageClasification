@@ -9,4 +9,7 @@ numpy>=1.26.0
 joblib>=1.3.0
 matplotlib>=3.8.0
 seaborn>=0.13.0
-jupyter-book>=1.0.0,<2.0
+jupyter-book~=1.0.0
+sphinx-book-theme>=1.0.0
+sphinx-design
+pydata-sphinx-theme==0.15.4

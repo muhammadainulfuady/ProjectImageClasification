@@ -1,20 +1,21 @@
 # Konfigurasi Jupyter Book — Proyek Sains Data (PSD)
-# Dokumentasi: https://jupyterbook.org/customize/config.html
+# Disesuaikan dengan konfigurasi AudioClasification (Jupyter Book 1.x + PyData Sphinx Theme 0.15.4)
 
-title: "Klasifikasi Kerapian Sandal — PSD 2026"
+title: "Kelompok 4: Klasifikasi Kerapian Sandal (Rapi vs Berantakan)"
 author: "240411100009 Muhammad Ainul Fuady | 240411100010 Irwan Dwi Mukhlisin | 240411100105 A. Fikri Mutawakkil"
 logo: unnamed.webp
-copyright: "2026, Kelompok Proyek Sains Data"
+copyright: "2026, Kelompok 4 Proyek Sains Data"
 
-# Aktifkan ekstensi MyST untuk matematika ($...$) & gambar HTML
+# Aktifkan ekstensi MyST untuk matematika ($...$), definisi, & gambar HTML
 parse:
   myst_enable_extensions:
     - dollarmath
     - amsmath
     - colon_fence
+    - deflist
     - html_image
 
-# Gunakan output & 15 grafik yang sudah pre-rendered di code/main.ipynb
+# Gunakan output & grafik yang sudah pre-rendered di code/main.ipynb
 execute:
   execute_notebooks: "off"
 

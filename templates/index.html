@@ -189,40 +189,8 @@
               <select id="cameraSourceSelect" class="camera-dropdown">
                 <option value="browser" selected>Kamera Browser</option>
                 <option value="esp32">Kamera ESP32</option>
-                <option value="hp">IP Webcam</option>
                 <option value="laptop">Kamera server lokal</option>
               </select>
-            </div>
-
-            <!-- INPUT URL KHUSUS KAMERA HP -->
-            <div id="ipCamInputWrapper" style="margin-top: 10px; display: none">
-              <label for="ipCamUrl" class="select-label"
-                >Alamat IP Kamera HP:</label
-              >
-              <div style="display: flex; gap: 8px; margin-top: 4px">
-                <input
-                  type="text"
-                  id="ipCamUrl"
-                  class="camera-dropdown"
-                  value=""
-                  placeholder="Mendeteksi IP otomatis..."
-                  style="flex: 1; font-weight: bold; color: #1e40af"
-                />
-                <button
-                  id="btnDetectIp"
-                  type="button"
-                  class="btn btn-secondary"
-                  onclick="detectIpCamera(true)"
-                  style="
-                    white-space: nowrap;
-                    padding: 0 14px;
-                    font-size: 0.85rem;
-                    cursor: pointer;
-                  "
-                >
-                  <span id="btnDetectIpText">Deteksi Otomatis</span>
-                </button>
-              </div>
             </div>
 
             <!-- INPUT URL KHUSUS ESP32-CAM -->
@@ -285,13 +253,26 @@
               </div>
             </div>
 
-            <div class="camera-controls" style="margin-top: 14px">
+            <div class="camera-controls" style="margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap;">
+              <button
+                id="btnCaptureStream"
+                type="button"
+                class="btn btn-secondary"
+                onclick="captureCurrentStreamFrame()"
+                style="display: none; flex: 1; min-width: 150px; cursor: pointer; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe;"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span id="btnCaptureText">Tangkap Gambar</span>
+              </button>
               <button
                 id="btnToggleStream"
                 type="button"
                 class="btn btn-primary"
                 onclick="handleStreamClick()"
-                style="width: 100%; cursor: pointer"
+                style="flex: 1; min-width: 170px; cursor: pointer"
               >
                 <span id="btnStreamText">Mulai Streaming Kamera</span>
                 <div
@@ -300,6 +281,19 @@
                   style="display: none"
                 ></div>
               </button>
+            </div>
+
+            <div
+              id="stillnessStatusBox"
+              style="display: none; margin-top: 10px; padding: 8px 12px; border-radius: 9px; background: #f8fafc; border: 1px solid #e2e8f0;"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 5px;">
+                <small id="stillnessText" style="font-size: 0.8rem; font-weight: 600; color: #475569;">Menunggu kamera stabil 5 detik...</small>
+                <small id="stillnessCounter" style="font-size: 0.78rem; font-weight: 700; color: #1e40af;">0.0 / 5.0 dtk</small>
+              </div>
+              <div style="width: 100%; height: 6px; background: #e2e8f0; border-radius: 9999px; overflow: hidden;">
+                <div id="stillnessBar" style="width: 0%; height: 100%; background: #2563eb; transition: width 0.2s ease;"></div>
+              </div>
             </div>
           </div>
 
@@ -477,16 +471,18 @@
       const captureCanvas = document.getElementById("captureCanvas");
       const cameraPlaceholder = document.getElementById("cameraPlaceholder");
       const cameraSourceSelect = document.getElementById("cameraSourceSelect");
-      const ipCamInputWrapper = document.getElementById("ipCamInputWrapper");
-      const ipCamUrl = document.getElementById("ipCamUrl");
-      const btnDetectIp = document.getElementById("btnDetectIp");
-      const btnDetectIpText = document.getElementById("btnDetectIpText");
       const esp32InputWrapper = document.getElementById("esp32InputWrapper");
       const esp32Url = document.getElementById("esp32Url");
       const btnDetectEsp32 = document.getElementById("btnDetectEsp32");
       const btnDetectEsp32Text = document.getElementById("btnDetectEsp32Text");
       const esp32AutoPoll = document.getElementById("esp32AutoPoll");
       const esp32StatusText = document.getElementById("esp32StatusText");
+      const btnCaptureStream = document.getElementById("btnCaptureStream");
+      const btnCaptureText = document.getElementById("btnCaptureText");
+      const stillnessStatusBox = document.getElementById("stillnessStatusBox");
+      const stillnessText = document.getElementById("stillnessText");
+      const stillnessCounter = document.getElementById("stillnessCounter");
+      const stillnessBar = document.getElementById("stillnessBar");
       const btnToggleStream = document.getElementById("btnToggleStream");
       const btnStreamText = document.getElementById("btnStreamText");
       const btnStreamSpinner = document.getElementById("btnStreamSpinner");
@@ -503,6 +499,8 @@
       const barBerantakan = document.getElementById("barBerantakan");
 
       let isStreaming = false;
+      let isCapturedPreview = false;
+      let isCapturingNow = false;
       let activeStreamMode = null;
       let statusPollTimer = null;
       let browserStream = null;
@@ -524,9 +522,27 @@
           btnStreamText.innerText = esp32AutoPoll.checked
             ? "Mulai Pantau Otomatis ESP32"
             : "Ambil Foto & Prediksi dari ESP32";
+        } else if (isCapturedPreview) {
+          btnStreamText.innerText = "Lanjutkan Streaming";
         } else {
           btnStreamText.innerText = "Mulai Streaming Kamera";
         }
+      }
+
+      function updateStillnessUI(elapsed, target = 5.0) {
+        const val = Math.max(0, Math.min(target, Number(elapsed || 0)));
+        const pct = Math.min(100, (val / target) * 100);
+        stillnessStatusBox.style.display = "block";
+        stillnessStatusBox.style.background = "#f8fafc";
+        stillnessStatusBox.style.borderColor = "#e2e8f0";
+        stillnessBar.style.width = pct.toFixed(0) + "%";
+        stillnessBar.style.background = "#2563eb";
+        stillnessCounter.innerText = val.toFixed(1) + " / " + target.toFixed(1) + " dtk";
+        stillnessText.style.color = "#475569";
+        stillnessText.innerText =
+          val >= 0.5
+            ? "Kamera diam — akan dikunci otomatis dalam " + Math.max(0, target - val).toFixed(1) + " dtk"
+            : "Kamera bergerak — tahan diam 5 detik untuk mengunci kelas";
       }
 
       // 2. Tab switching & Refresh halaman
@@ -560,18 +576,13 @@
         stopStream();
       });
 
-      // 3. Dropdown sumber kamera & Deteksi Otomatis IP Kamera HP / ESP32-CAM
+      // 3. Dropdown sumber kamera & Deteksi Otomatis ESP32-CAM
       cameraSourceSelect.addEventListener("change", async () => {
-        if (isStreaming) {
-          await stopStream();
+        if (isStreaming || isCapturedPreview) {
+          await stopStream(false);
         }
-        ipCamInputWrapper.style.display =
-          cameraSourceSelect.value === "hp" ? "block" : "none";
         esp32InputWrapper.style.display =
           cameraSourceSelect.value === "esp32" ? "block" : "none";
-        if (cameraSourceSelect.value === "hp" && !ipCamUrl.value.trim()) {
-          detectIpCamera(false);
-        }
         updateStreamButtonLabel();
       });
 
@@ -606,47 +617,6 @@
         }
       }
 
-      async function detectIpCamera(forceOverwrite = false) {
-        btnDetectIp.disabled = true;
-        btnDetectIpText.innerText = "Memindai...";
-        ipCamUrl.placeholder = "Mendeteksi IP Kamera HP...";
-
-        try {
-          const res = await fetch("/detect_ip_cam");
-          const data = await res.json();
-
-          if (data.found && data.camera_url) {
-            if (forceOverwrite || !ipCamUrl.value.trim()) {
-              ipCamUrl.value = data.camera_url;
-              localStorage.setItem("savedIpCamUrl", data.camera_url);
-            }
-            return data.camera_url;
-          } else {
-            const saved = localStorage.getItem("savedIpCamUrl");
-            if (!forceOverwrite && saved && !ipCamUrl.value.trim()) {
-              ipCamUrl.value = saved;
-            }
-            ipCamUrl.placeholder = data.example_url
-              ? `Contoh: ${data.example_url}`
-              : "Contoh: http://192.168.43.1:8080";
-            return "";
-          }
-        } catch (err) {
-          ipCamUrl.placeholder = "Contoh: http://192.168.43.1:8080";
-          return "";
-        } finally {
-          btnDetectIp.disabled = false;
-          btnDetectIpText.innerText = "Deteksi Otomatis";
-        }
-      }
-
-      // Jalankan deteksi IP otomatis begitu halaman dibuka
-      window.addEventListener("DOMContentLoaded", () => {
-        if (cameraSourceSelect.value === "hp") {
-          detectIpCamera(false);
-        }
-      });
-
       // 4. Fungsi klik tombol streaming
       async function handleStreamClick() {
         if (isStreaming) {
@@ -675,36 +645,16 @@
         btnStreamSpinner.style.display = "inline-block";
 
         try {
-          let cameraSource = "0";
-          if (cameraSourceSelect.value === "hp") {
-            cameraSource = ipCamUrl.value.trim();
-            if (!cameraSource) {
-              btnStreamText.innerText = "Mendeteksi IP Kamera HP...";
-              cameraSource = await detectIpCamera(true);
-            }
-            if (!cameraSource) {
-              alert(
-                'Kamera HP belum terdeteksi di jaringan ini.\nPastikan aplikasi IP Webcam di HP sudah klik "Start Server" dan satu Wi-Fi/Hotspot dengan laptop, atau masukkan alamat IP-nya secara manual.',
-              );
-              return;
-            }
-          }
-
-          console.log("Menghubungi server dengan source:", cameraSource);
           const res = await fetch("/start_camera", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source: cameraSource }),
+            body: JSON.stringify({ source: "0" }),
           });
           const data = await res.json();
 
           if (!data.success) {
             alert("Gagal menghubungkan kamera:\n" + data.error);
             return;
-          }
-
-          if (cameraSourceSelect.value === "hp") {
-            localStorage.setItem("savedIpCamUrl", cameraSource);
           }
 
           // Tampilkan video stream realtime dari server
@@ -714,11 +664,16 @@
           browserRoiOverlay.style.display = "none";
           cameraPlaceholder.style.display = "none";
 
+          isCapturedPreview = false;
           activeStreamMode = "server";
           isStreaming = true;
+          btnCaptureStream.style.display = "inline-flex";
+          btnCaptureStream.disabled = false;
+          btnCaptureText.innerText = "Tangkap Gambar";
           btnStreamText.innerText = "Hentikan Streaming";
           btnToggleStream.className = "btn btn-danger";
           liveIndicator.style.display = "inline-block";
+          updateStillnessUI(0, 5.0);
 
           emptyResult.style.display = "none";
           resultContent.style.display = "block";
@@ -778,13 +733,18 @@
           browserHudBadge.style.background = "#1e293b";
           browserHudBadge.innerText = "Mendeteksi...";
 
+          isCapturedPreview = false;
           activeStreamMode = "browser";
           isStreaming = true;
           isFirstBrowserFrame = true;
           isPredictingFrame = false;
+          btnCaptureStream.style.display = "inline-flex";
+          btnCaptureStream.disabled = false;
+          btnCaptureText.innerText = "Tangkap Gambar";
           btnStreamText.innerText = "Hentikan Streaming";
           btnToggleStream.className = "btn btn-danger";
           liveIndicator.style.display = "inline-block";
+          updateStillnessUI(0, 5.0);
 
           emptyResult.style.display = "none";
           resultContent.style.display = "block";
@@ -862,12 +822,131 @@
             browserHudBadge.style.background = colorHex;
             browserHudBadge.innerText =
               res.prediksi + " (" + res.confidence + "%)";
+            updateStillnessUI(res.still_elapsed, res.still_target || 5.0);
+
+            if (res.auto_locked && !isCapturingNow) {
+              const annotatedUrl = drawCapturedOverlayOnCanvas(res, "TERKUNCI 5s");
+              await freezeWithResult(annotatedUrl, res, "auto_5s");
+            }
           }
         } catch (e) {
           console.error("Browser frame prediction error:", e);
         } finally {
           isPredictingFrame = false;
           scheduleNextBrowserFrame(280);
+        }
+      }
+
+      function drawCapturedOverlayOnCanvas(res, prefixText = "TANGKAPAN") {
+        const w = captureCanvas.width;
+        const h = captureCanvas.height;
+        const ctx = captureCanvas.getContext("2d");
+        const boxW = Math.round(w * 0.7);
+        const boxH = Math.round(h * 0.7);
+        const x1 = Math.round((w - boxW) / 2);
+        const y1 = Math.round((h - boxH) / 2);
+        const colorHex = res.color === "success" ? "#22c55e" : "#ef4444";
+
+        ctx.strokeStyle = colorHex;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x1, y1, boxW, boxH);
+
+        const badgeLabel = prefixText + ": " + res.prediksi + " (" + res.confidence + "%)";
+        ctx.font = "bold 14px sans-serif";
+        const boxBannerW = Math.min(w - x1, Math.max(220, ctx.measureText(badgeLabel).width + 18));
+        const bannerY = Math.max(0, y1 - 28);
+        ctx.fillStyle = colorHex;
+        ctx.fillRect(x1, bannerY, boxBannerW, 28);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(badgeLabel, x1 + 8, bannerY + 19);
+        return captureCanvas.toDataURL("image/jpeg", 0.85);
+      }
+
+      async function freezeWithResult(imageDataUrl, res, lockReason = "manual") {
+        isCapturingNow = true;
+        try {
+          await stopStream(true);
+          if (imageDataUrl) {
+            liveStreamImg.src = imageDataUrl;
+            liveStreamImg.style.display = "block";
+            cameraPlaceholder.style.display = "none";
+          }
+          emptyResult.style.display = "none";
+          resultContent.style.display = "block";
+          updateUIResults(res);
+
+          isCapturedPreview = true;
+          updateStreamButtonLabel();
+
+          stillnessStatusBox.style.display = "block";
+          const isSuccess = res.color === "success";
+          stillnessStatusBox.style.background = isSuccess ? "#f0fdf4" : "#fef2f2";
+          stillnessStatusBox.style.borderColor = isSuccess ? "#bbf7d0" : "#fecaca";
+          stillnessBar.style.width = "100%";
+          stillnessBar.style.background = isSuccess ? "#16a34a" : "#dc2626";
+          stillnessCounter.innerText = lockReason === "auto_5s" ? "5.0 / 5.0 dtk" : "Ditangkap";
+          stillnessText.style.color = isSuccess ? "#166534" : "#991b1b";
+          stillnessText.innerText =
+            lockReason === "auto_5s"
+              ? "Kamera diam 5 detik - otomatis ditargetkan ke kelas: " + res.prediksi
+              : "Gambar ditangkap - hasil dikunci pada kelas: " + res.prediksi;
+        } finally {
+          isCapturingNow = false;
+        }
+      }
+
+      async function captureCurrentStreamFrame(useCurrentStatus = false, lockReason = "manual") {
+        if (!isStreaming || isCapturingNow) return;
+        isCapturingNow = true;
+        btnCaptureStream.disabled = true;
+        btnCaptureText.innerText = "Menangkap...";
+
+        try {
+          if (activeStreamMode === "browser") {
+            if (browserVideo.videoWidth === 0 || browserVideo.videoHeight === 0) {
+              return;
+            }
+            const maxWidth = 640;
+            const scale = Math.min(1, maxWidth / browserVideo.videoWidth);
+            const targetW = Math.max(1, Math.round(browserVideo.videoWidth * scale));
+            const targetH = Math.max(1, Math.round(browserVideo.videoHeight * scale));
+            captureCanvas.width = targetW;
+            captureCanvas.height = targetH;
+            const ctx = captureCanvas.getContext("2d");
+            ctx.drawImage(browserVideo, 0, 0, targetW, targetH);
+
+            const rawDataUrl = captureCanvas.toDataURL("image/jpeg", 0.85);
+            const resp = await fetch("/predict_frame", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ image: rawDataUrl, reset: false }),
+            });
+            const res = await resp.json();
+            if (!res.success) {
+              alert("Gagal menangkap frame: " + (res.error || "Unknown error"));
+              return;
+            }
+            const annotatedUrl = drawCapturedOverlayOnCanvas(res, "TANGKAPAN");
+            await freezeWithResult(annotatedUrl, res, lockReason);
+          } else if (activeStreamMode === "server") {
+            const resp = await fetch("/capture_snapshot", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ use_current_status: useCurrentStatus }),
+            });
+            const res = await resp.json();
+            if (!res.success) {
+              alert("Gagal menangkap gambar: " + (res.error || "Unknown error"));
+              return;
+            }
+            await freezeWithResult(res.image_data, res, lockReason);
+          }
+        } catch (err) {
+          alert("Terjadi kesalahan saat menangkap gambar: " + err.message);
+        } finally {
+          isCapturingNow = false;
+          btnCaptureStream.disabled = false;
+          btnCaptureText.innerText = "Tangkap Gambar";
         }
       }
 
@@ -953,7 +1032,7 @@
         runTick();
       }
 
-      async function stopStream() {
+      async function stopStream(keepPreview = false) {
         if (statusPollTimer) {
           clearInterval(statusPollTimer);
           statusPollTimer = null;
@@ -981,10 +1060,15 @@
         browserVideo.style.display = "none";
         browserRoiOverlay.style.display = "none";
 
-        liveStreamImg.src = "";
-        liveStreamImg.style.display = "none";
-        cameraPlaceholder.style.display = "flex";
+        if (!keepPreview) {
+          isCapturedPreview = false;
+          liveStreamImg.src = "";
+          liveStreamImg.style.display = "none";
+          cameraPlaceholder.style.display = "flex";
+          stillnessStatusBox.style.display = "none";
+        }
 
+        btnCaptureStream.style.display = "none";
         btnToggleStream.className = "btn btn-primary";
         liveIndicator.style.display = "none";
         updateStreamButtonLabel();
@@ -1010,6 +1094,12 @@
           const response = await fetch("/status");
           const res = await response.json();
           updateUIResults(res);
+          if (activeStreamMode === "server") {
+            updateStillnessUI(res.still_elapsed, res.still_target || 5.0);
+            if (res.auto_locked && !isCapturingNow) {
+              await captureCurrentStreamFrame(true, "auto_5s");
+            }
+          }
         } catch (e) {
           console.error("Status poll error:", e);
         }
