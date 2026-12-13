@@ -29,9 +29,9 @@ ProjectImageClasification/
 │   └── style.css                    # Styling antarmuka web
 ├── templates/
 │   └── index.html                   # Halaman utama web (Kamera Browser, ESP32-CAM, Upload)
-├── app.py                           # Server Flask (mendukung env PORT, default 5000 / Docker 8032)
+├── app.py                           # Server Flask (mendukung env PORT, default 5000 / Docker 8066)
 ├── Dockerfile                       # Build image Python 3.12 ringan (khusus runtime Flask)
-├── docker-compose.yml               # Konfigurasi kontainer (Port 8032:8032)
+├── docker-compose.yml               # Konfigurasi kontainer (Port 8066:8066)
 ├── .dockerignore                    # Pengecualian file non-runtime saat build image
 ├── requirements-docker.txt          # Dependensi ringan khusus runtime Docker (tanpa Jupyter Book)
 ├── requirements.txt                 # Daftar dependensi lengkap (Notebook & Jupyter Book)
@@ -50,9 +50,9 @@ ProjectImageClasification/
 
 ---
 
-## Deployment Server Lab via Docker (Port `8032`)
+## Deployment Server Lab via Docker (Port `8066`)
 
-Aplikasi ini siap dijalankan langsung di server Proxmox / Linux maupun komputer lokal menggunakan Docker dengan **1 port terbuka (`8032`)**:
+Aplikasi ini siap dijalankan langsung di server Proxmox / Linux maupun komputer lokal menggunakan Docker dengan **1 port terbuka (`8066`)**:
 
 1. **Clone repository dan masuk ke direktori proyek:**
    ```bash
@@ -67,7 +67,7 @@ Aplikasi ini siap dijalankan langsung di server Proxmox / Linux maupun komputer 
    *(Atau tanpa `-d` untuk melihat log langsung di terminal: `docker compose up --build`)*
 
 3. **Akses aplikasi web:**
-   - Buka browser menuju `http://<IP-SERVER-LAB>:8032` (atau `http://localhost:8032` secara lokal).
+   - Buka browser menuju `http://<IP-SERVER-LAB>:8066` (atau `http://localhost:8066` secara lokal).
    - Catatan kamera browser: mode **Kamera Browser** (`getUserMedia`) membutuhkan akses melalui **HTTPS** (misal reverse proxy / ngrok) atau `localhost`. Pada akses HTTP biasa, fitur **Unggah Foto / Galeri** dan **Kamera ESP32** tetap dapat digunakan normal.
 
 4. **Menghentikan kontainer:**
@@ -84,7 +84,7 @@ Aplikasi ini siap dijalankan langsung di server Proxmox / Linux maupun komputer 
    pip install -r requirements.txt
    ```
 
-2. **Jalankan Server Flask (default port `5000`, atau set `PORT=8032`):**
+2. **Jalankan Server Flask (default port `5000`, atau set `PORT=8066`):**
    ```bash
    python app.py
    ```

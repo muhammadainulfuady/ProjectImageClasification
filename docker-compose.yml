@@ -7,7 +7,7 @@ services:
     container_name: sandal_detector_app
     restart: unless-stopped
     ports:
-      - "8032:8032"
+      - "8066:8066"
     environment:
-      - PORT=8032
+      - PORT=8066
       - PYTHONUNBUFFERED=1
