@@ -3,7 +3,7 @@
 
 title: "Kelompok 4: Klasifikasi Kerapian Sandal (Rapi vs Berantakan)"
 author: "240411100009 Muhammad Ainul Fuady | 240411100010 Irwan Dwi Mukhlisin | 240411100105 A. Fikri Mutawakkil"
-logo: unnamed.webp
+logo: logo-tif.png
 copyright: "2026, Kelompok 4 Proyek Sains Data"
 
 # Aktifkan ekstensi MyST untuk matematika ($...$), definisi, & gambar HTML
@@ -29,6 +29,7 @@ exclude_patterns:
   - static
   - templates
   - hasil_ekstraksi
+  - paper
   - __pycache__
   - .github
   - "*.mp4"

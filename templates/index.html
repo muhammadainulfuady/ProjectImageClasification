@@ -405,42 +405,6 @@
               <span id="statusBadge" class="status-badge">MEMPROSES...</span>
             </div>
             <p id="deskripsiHasil" class="deskripsi-text"></p>
-
-            <!-- PROBABILITY METERS -->
-            <div class="meters-section">
-              <h3>
-                Probabilitas Prediksi (Ambang Batas:
-                <span id="threshText">50%</span>)
-              </h3>
-
-              <div class="meter-item">
-                <div class="meter-header">
-                  <span class="label">Probabilitas Rapi</span>
-                  <span class="val" id="valRapi">0%</span>
-                </div>
-                <div class="progress-bar-bg">
-                  <div
-                    id="barRapi"
-                    class="progress-bar bar-green"
-                    style="width: 0%"
-                  ></div>
-                </div>
-              </div>
-
-              <div class="meter-item">
-                <div class="meter-header">
-                  <span class="label">Probabilitas Berantakan</span>
-                  <span class="val" id="valBerantakan">0%</span>
-                </div>
-                <div class="progress-bar-bg">
-                  <div
-                    id="barBerantakan"
-                    class="progress-bar bar-red"
-                    style="width: 0%"
-                  ></div>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -492,11 +456,6 @@
       const resultContent = document.getElementById("resultContent");
       const statusBadge = document.getElementById("statusBadge");
       const deskripsiHasil = document.getElementById("deskripsiHasil");
-      const threshText = document.getElementById("threshText");
-      const valRapi = document.getElementById("valRapi");
-      const valBerantakan = document.getElementById("valBerantakan");
-      const barRapi = document.getElementById("barRapi");
-      const barBerantakan = document.getElementById("barBerantakan");
 
       let isStreaming = false;
       let isCapturedPreview = false;
@@ -820,8 +779,7 @@
             const colorHex = res.color === "success" ? "#22c55e" : "#ef4444";
             browserRoiOverlay.style.borderColor = colorHex;
             browserHudBadge.style.background = colorHex;
-            browserHudBadge.innerText =
-              res.prediksi + " (" + res.confidence + "%)";
+            browserHudBadge.innerText = res.prediksi;
             updateStillnessUI(res.still_elapsed, res.still_target || 5.0);
 
             if (res.auto_locked && !isCapturingNow) {
@@ -851,9 +809,9 @@
         ctx.lineWidth = 3;
         ctx.strokeRect(x1, y1, boxW, boxH);
 
-        const badgeLabel = prefixText + ": " + res.prediksi + " (" + res.confidence + "%)";
+        const badgeLabel = prefixText + ": " + res.prediksi;
         ctx.font = "bold 14px sans-serif";
-        const boxBannerW = Math.min(w - x1, Math.max(220, ctx.measureText(badgeLabel).width + 18));
+        const boxBannerW = Math.min(w - x1, Math.max(160, ctx.measureText(badgeLabel).width + 18));
         const bannerY = Math.max(0, y1 - 28);
         ctx.fillStyle = colorHex;
         ctx.fillRect(x1, bannerY, boxBannerW, 28);
@@ -1115,12 +1073,6 @@
               ? "badge-red"
               : "");
         deskripsiHasil.innerText = res.deskripsi;
-        threshText.innerText = res.threshold_used + "%";
-
-        valRapi.innerText = res.prob_rapi + "%";
-        valBerantakan.innerText = res.prob_berantakan + "%";
-        barRapi.style.width = res.prob_rapi + "%";
-        barBerantakan.style.width = res.prob_berantakan + "%";
       }
 
       // --- MANUAL UPLOAD LOGIC ---

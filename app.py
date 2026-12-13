@@ -419,11 +419,8 @@ def generate_frames():
         color_bgr = ov["color_bgr"]
         cv2.rectangle(frame, (x1, y1), (x2, y2), color_bgr, 2)
         cv2.rectangle(frame, (0, 0), (w, 46), (15, 23, 42), -1)
-        text_status = f"{ov['prediksi']} ({ov['confidence']:.1f}%)"
+        text_status = f"{ov['prediksi']}"
         cv2.putText(frame, text_status, (14, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color_bgr, 2)
-
-        text_prob = f"Rapi: {ov['prob_rapi']:.1f}% | Berantakan: {ov['prob_berantakan']:.1f}%"
-        cv2.putText(frame, text_prob, (max(14, w - 320), 29), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (220, 220, 220), 1)
 
         ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 72])
         if not ret:
@@ -666,8 +663,9 @@ def capture_snapshot():
     annotated = frame.copy()
     color_bgr = (34, 197, 94) if hasil.get("color") == "success" else (68, 68, 239)
     cv2.rectangle(annotated, (x1, y1), (x1 + box_w, y1 + box_h), color_bgr, 3)
-    badge_text = f"TANGKAPAN: {hasil['prediksi']} ({hasil['confidence']}%)"
-    cv2.rectangle(annotated, (x1, max(0, y1 - 30)), (min(w, x1 + 310), y1), color_bgr, -1)
+    badge_text = f"TANGKAPAN: {hasil['prediksi']}"
+    tw = cv2.getTextSize(badge_text, cv2.FONT_HERSHEY_SIMPLEX, 0.54, 2)[0][0]
+    cv2.rectangle(annotated, (x1, max(0, y1 - 30)), (min(w, x1 + max(180, tw + 18)), y1), color_bgr, -1)
     cv2.putText(annotated, badge_text, (x1 + 8, max(20, y1 - 9)),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.54, (255, 255, 255), 2, cv2.LINE_AA)
 
@@ -767,8 +765,9 @@ def predict_frame():
         annotated = frame.copy()
         cv2.rectangle(annotated, (x1, y1), (x1 + box_w, y1 + box_h), color_bgr, 3)
 
-        badge_text = f"KAMERA: {hasil['prediksi']} ({hasil['confidence']}%)"
-        cv2.rectangle(annotated, (x1, max(0, y1 - 28)), (x1 + 260, y1), color_bgr, -1)
+        badge_text = f"KAMERA: {hasil['prediksi']}"
+        tw = cv2.getTextSize(badge_text, cv2.FONT_HERSHEY_SIMPLEX, 0.52, 2)[0][0]
+        cv2.rectangle(annotated, (x1, max(0, y1 - 28)), (min(w, x1 + max(160, tw + 16)), y1), color_bgr, -1)
         cv2.putText(annotated, badge_text, (x1 + 6, max(18, y1 - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 2, cv2.LINE_AA)
 

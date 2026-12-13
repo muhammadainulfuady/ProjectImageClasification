@@ -30,10 +30,11 @@ ProjectImageClasification/
 ├── templates/
 │   └── index.html                   # Halaman utama web (Kamera Browser, ESP32-CAM, Upload)
 ├── app.py                           # Server Flask (mendukung env PORT, default 5000 / Docker 8032)
-├── Dockerfile                       # Build image Python 3.12 + dependensi sistem OpenCV/XGBoost
+├── Dockerfile                       # Build image Python 3.12 ringan (khusus runtime Flask)
 ├── docker-compose.yml               # Konfigurasi kontainer (Port 8032:8032)
 ├── .dockerignore                    # Pengecualian file non-runtime saat build image
-├── requirements.txt                 # Daftar dependensi library Python proyek
+├── requirements-docker.txt          # Dependensi ringan khusus runtime Docker (tanpa Jupyter Book)
+├── requirements.txt                 # Daftar dependensi lengkap (Notebook & Jupyter Book)
 ├── _config.yml                      # Konfigurasi Jupyter Book (GitHub Pages)
 ├── _toc.yml                         # Daftar isi Jupyter Book
 ├── panduan_web.md                   # Panduan aplikasi web untuk dokumentasi Jupyter Book

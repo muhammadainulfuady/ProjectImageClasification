@@ -11,4 +11,3 @@ services:
     environment:
       - PORT=8032
       - PYTHONUNBUFFERED=1
-      - MPLCONFIGDIR=/tmp/matplotlib
